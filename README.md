@@ -1,16 +1,15 @@
-#  Nebula
+﻿# Nebula
 
 ### **The Semantic Cinema Engine.**
 > "Describe the vibe. Discover the film."
 
-Nebula is a movie discovery platform that moves beyond simple keyword matching. It leverages **OpenAI Embeddings** and **Pinecone Vector Search** to understand the "vibe" of cinema through natural language.
+Nebula is a full-stack movie discovery platform that moves beyond keyword matching. It uses **384-dimensional SentenceTransformer embeddings** and **Pinecone vector search** to understand themes, moods, and narrative similarity across a catalog of 10,000+ TMDB movies.
 
 ---
 
-##  Screenshots
+## Screenshots
 
 <p align="center">
-  <!-- PRIMARY HERO SCREENSHOT -->
   <img src="https://github.com/user-attachments/assets/17b3b261-85f6-44fb-9eb8-3ba334a74f86" alt="Nebula Hero" width="100%">
 </p>
 
@@ -18,61 +17,101 @@ Nebula is a movie discovery platform that moves beyond simple keyword matching. 
   <img src="https://github.com/user-attachments/assets/82a95aa9-921c-49c7-a7cf-a619dafc2c20" alt="The Nebula Graph" width="49%">
   <img src="https://github.com/user-attachments/assets/a8bf8de3-2f0f-4fde-80b0-c9db49ae71a0" alt="Semantic Browser" width="49%">
 </p>
-<p align="center">
-  <em>2D Constellation Graph (Left) | Semantic Browser (Right)</em>
-</p>
+<p align="center"><em>2D Constellation Graph (Left) | Semantic Browser (Right)</em></p>
 
 ---
 
-##  Core Features
+## Core Features
 
-###  1. The Launch Engine
+### 1. The Launch Engine
+
 A **Connected Papers-style** 2D constellation graph for nonlinear movie discovery.
-- **Semantic Discovery**: Input a query like *"Interstellar vibes but with more philosophy"* to generate a seed neighborhood of films.
-- **Force-Directed Physics**: Interactive nodes that bounce, attract, and repel based on thematic similarity.
-- **Neighborhood Exploration**: Click any node to "jump" into its specific neighborhood, expanding the graph dynamically.
-- **Hover Exploration**: Glide over nodes to see details instantly without losing your place in the nebula.
-- **Glassmorphic UI**: High-fidelity detail panels that slide in without breaking your focus.
 
-###  2. Semantic Browser
-A powerful, responsive movie catalog designed for organized browsing.
-- **Semantic Search**: Use the search bar for both specific titles and broad concepts.
-- **Advanced Filters**: Filter by Decade, Rating, Genre, and Runtime.
-- **Watchlist & Diary**: Save movies to your watchlist or log them in your personal diary with ratings and reviews.
-- **Social Activity**: Search and follow other users to explore their diaries and discover new cinematic tastes.
-- **Interactive Posters**: 3D tilt-and-glare effects on movie cards that respond to your mouse movement.
-- **Supabase Sync**: Your profile, lists, and activity are synced to the cloud via Supabase, accessible from anywhere.
-- **Persistent State**: PostgreSQL integration for user watchlists and recommendation history/preferences.
+- **Semantic Discovery**: Describe a vibe such as *"Interstellar, but more philosophical"* to retrieve thematically related films.
+- **Dynamic Neighborhoods**: Build 30+ movie neighborhoods on demand from Pinecone nearest-neighbor results.
+- **Similarity Graphs**: Compute pairwise cosine-similarity edges with nearest-neighbor fallback logic to keep graphs connected.
+- **Interactive Exploration**: Click any node to rebuild the graph around that movie, or hover to inspect details without leaving the constellation.
+- **Force-Directed Physics**: Explore poster nodes that attract, repel, zoom, and recenter in real time.
+
+### 2. Semantic Browser
+
+A responsive catalog for structured and natural-language discovery.
+
+- **Semantic Search**: Search by title, mood, theme, or narrative description.
+- **Advanced Filters**: Filter by genre, decade, rating, release year, and runtime; sort by popularity, rating, or date.
+- **High-Volume Rendering**: Infinite loading, query caching, and virtualized grids keep large result sets responsive.
+- **Interactive Posters**: 3D tilt, glare, ratings, watchlist actions, and direct graph navigation.
+- **Command Palette**: Quickly search the catalog and launch a selected movie into the discovery engine.
+
+### 3. Accounts and Social Discovery
+
+- **Secure Authentication**: Backend-owned registration and login with Argon2id password hashing, short-lived JWT access tokens, and rotating HttpOnly refresh cookies.
+- **Session Security**: Refresh-token family tracking, reuse detection, logout, and logout-all support.
+- **Profiles and Activity**: Persist profiles, watchlists, diary entries, ratings, reviews, rewatches, and tags in PostgreSQL.
+- **Guest Migration**: Merge guest watchlists after login and explicitly import guest diary history.
+- **Social Features**: Search users, follow profiles, manage friend requests, browse public diaries, and receive persisted notifications.
+
+### 4. Search Infrastructure
+
+- **Redis Caching**: Versioned caches cover browse, semantic search, catalog, and similar-movie queries with configurable TTLs and graceful degradation.
+- **Rate Limiting**: Redis-backed IP limits protect active semantic search and engine routes.
+- **Async Execution**: FastAPI offloads embedding, Pinecone, and graph computation so blocking workloads do not stall the event loop.
+- **Layered Backend**: API routers delegate to services and repositories; resources are managed through FastAPI lifespan.
 
 ---
 
-## 🛠 Tech Stack
+## Tech Stack
 
-- **Frontend**: `Next.js 16`, `React`, `Framer Motion`, `react-force-graph-2d`, `Zustand`.
-- **Backend**: `FastAPI` (Python 3.11).
-- **AI/ML/Vector**: `OpenAI Embeddings`, `Pinecone Vector DB`, `SentenceTransformers`.
-- **Database/Auth**: `Supabase`, `PostgreSQL` (persistent state), `Redis` (caching).
-- **CI/CD**: `GitHub Actions` (automated backend/frontend tests, Docker builds).
-- **Data Source**: `The Movie Database (TMDB)`.
+- **Frontend**: `Next.js 16`, `React`, `TanStack Query`, `Zustand`, `Framer Motion`, `react-force-graph-2d`.
+- **Backend**: `FastAPI`, `Pydantic`, async service/repository architecture.
+- **AI/ML/Vector**: `SentenceTransformers`, `scikit-learn`, `Pinecone`.
+- **Data**: `PostgreSQL`, `SQLAlchemy 2.0`, `Alembic`, `Redis`.
+- **Security**: `JWT`, `Argon2id`, rotating refresh sessions, HttpOnly cookies.
+- **Testing**: `Pytest`, `Jest`, React Testing Library, `Playwright`.
+- **DevOps**: `Docker`, `Docker Compose`, `GitHub Actions`.
+- **Data Source**: [The Movie Database (TMDB)](https://www.themoviedb.org/).
 
 ---
 
-##  Getting Started
+## Architecture
+
+```text
+Next.js
+   |
+Central API Client
+   |
+FastAPI Routers
+   |
+Services
+   +-- Authentication / Application / Social
+   +-- Search / Embedding / Graph
+   |
+Repositories
+   +-- PostgreSQL
+   +-- Redis
+   +-- Pinecone
+```
+
+FastAPI is the single backend boundary for authentication, account data, social features, and semantic discovery. PostgreSQL stores durable user and social data, Pinecone stores searchable movie vectors and metadata, Redis stores disposable cache entries and rate-limit counters, and browser storage is used only for guest data.
+
+The frontend uses one API client. TanStack Query owns server state, while Zustand owns UI, graph selections, authentication lifecycle, and guest-only state.
+
+See [architecture.md](architecture.md) for the detailed system assessment and the API documents in [`docs/`](docs/).
+
+---
+
+## Getting Started
 
 ### Prerequisites
 
 - **Node.js**: `v20.9.0` or higher
-- **Python**: `3.11` or higher
-- **Docker**: Optional, for containerized execution
-- **API Keys**: 
-  - [OpenAI](https://platform.openai.com/) (for embeddings)
-  - [Pinecone](https://www.pinecone.io/) (vector database)
-  - [TMDB](https://www.themoviedb.org/documentation/api) (movie metadata)
-  - [Supabase](https://supabase.com/) (auth and user data)
+- **Python**: `3.12` or higher
+- **Docker**: Required for the local PostgreSQL workflow
+- **Pinecone API key**: Vector search
+- **TMDB API key**: Catalog ingestion
+- **JWT secret**: At least 32 random characters
 
 ### 1. Environment Configuration
-
-Clone the repository and create a `.env` file in the root directory by copying the example:
 
 ```bash
 git clone https://github.com/rajeev8008/Nebula.git
@@ -80,91 +119,123 @@ cd Nebula
 cp .env.example .env
 ```
 
-Fill in your API keys and configuration in the `.env` file.
+Configure `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`, `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET`, and `TMDB_API_KEY`. The frontend only needs `NEXT_PUBLIC_API_URL`; backend secrets must never use a `NEXT_PUBLIC_` prefix.
 
 ---
 
 ### 2. How to Run
 
-You can run Nebula either using Docker (recommended for quick start) or manually for development.
-
-#### Option A: Running with Docker (Recommended)
-
-This will spin up the frontend, backend, and potentially Redis (if configured) in containers.
+#### Option A: Docker Compose
 
 ```bash
-docker-compose up --build
+docker compose up --build
 ```
 
 - **Frontend**: [http://localhost:3000](http://localhost:3000)
 - **Backend API**: [http://localhost:8000](http://localhost:8000)
 - **API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
 
-#### Option B: Manual Local Setup (Development)
+#### Option B: Manual Development
 
-**Backend Setup:**
-1. Navigate to the projects root directory (if not already there).
-2. Create and activate a virtual environment:
-   ```bash
-   # Windows:
-   python -m venv backend/venv
-   .\backend\venv\Scripts\activate
-   # macOS/Linux:
-   python3 -m venv backend/venv
-   source backend/venv/bin/activate
-   ```
-3. Install dependencies:
-   ```bash
-   pip install -r backend/requirements.txt
-   ```
-4. Start the FastAPI server (Run from root):
-   ```bash
-   uvicorn backend.main:app --reload --port 8000
-   ```
+Start PostgreSQL and apply migrations:
 
-**Frontend Setup:**
-1. Open a new terminal and navigate to the frontend directory:
-   ```bash
-   cd frontend
-   ```
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-3. Start the development server:
-   ```bash
-   npm run dev
-   ```
-   The app will be available at [http://localhost:3000](http://localhost:3000).
-
----
-
-### 3. Data Ingestion (Optional)
-If you need to seed your Pinecone index with movie data:
 ```bash
-cd scripts
-python ingest.py  # Follow internal instructions for data source
+docker compose -f docker-compose.dev.yml up -d postgres
+alembic upgrade head
+```
+
+Install and run the backend:
+
+```bash
+python -m venv .venv
+# Windows: .\.venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r backend/requirements.txt
+uvicorn backend.main:app --reload --port 8000
+```
+
+Install and run the frontend in a second terminal:
+
+```bash
+cd frontend
+npm ci
+npm run dev
 ```
 
 ---
 
-##  Project Structure
+### 3. Data Ingestion
+
+The bulk pipeline fetches and deduplicates TMDB movies, generates embeddings in batches of up to 256, and upserts Pinecone vectors in batches of 100.
+
+```bash
+python scripts/bulk_ingest.py
+```
+
+Use `python scripts/check_pinecone.py` to inspect index statistics.
+
+---
+
+## Verification
+
+```bash
+pytest
+ruff check backend
+black --check backend
+python -m compileall backend
+alembic check
+
+cd frontend
+npm test -- --runInBand
+npm run lint
+npm run build
+npm run e2e
+```
+
+GitHub Actions runs backend linting/tests, frontend linting/tests, and Docker image-build verification for pushes and pull requests to `main`.
+
+---
+
+## Project Structure
 
 ```text
 Nebula/
-├── backend/            # FastAPI, Vector Search logic
-│   ├── main.py         # Primary API Entrypoint
-│   ├── routes/         # Modular API Route handlers
-│   └── dependencies.py # Shared resources (Model, Index)
-├── frontend/           # Next.js Application
-│   ├── app/            # App Router & Main Entry points
-│   ├── components/     # Interactive UI (Graph, Browser, Panels)
-│   ├── store/          # Zustand State Architecture
-│   └── lib/            # API Clients & Utilities
-└── docker-compose.yml  # Container Orchestration
+|-- backend/
+|   |-- main.py          # App factory and lifespan
+|   |-- config.py        # Environment-backed settings
+|   |-- security.py      # Password and JWT security
+|   |-- api/             # Search, auth, application, and social routers
+|   |-- services/        # Use-case orchestration and graph/embedding logic
+|   |-- repositories/    # PostgreSQL, Redis, and Pinecone access
+|   |-- models/          # SQLAlchemy persistence models
+|   |-- schemas/         # Pydantic request/response contracts
+|   `-- tests/           # Unit, security, and integration tests
+|-- frontend/
+|   |-- app/             # Next.js App Router
+|   |-- components/      # Catalog, graph, auth, and social UI
+|   |-- lib/api/         # Central API client and domain modules
+|   |-- store/           # Zustand UI and guest state
+|   |-- __tests__/       # Jest/RTL tests
+|   `-- e2e/             # Playwright journeys
+|-- alembic/             # Versioned PostgreSQL migrations
+|-- docs/                # Architecture and API documentation
+|-- scripts/             # TMDB/Pinecone ingestion and utilities
+|-- docker-compose.yml
+`-- docker-compose.dev.yml
 ```
 
 ---
 
-##  License
-MIT License. Created by Rajeev K, Mevin Jose.
+## API Documentation
+
+- [Authentication](docs/authentication.md)
+- [Database](docs/database.md)
+- [Profiles, watchlists, and diary](docs/application-data-api.md)
+- [Social relationships and notifications](docs/social-api.md)
+- [Interactive OpenAPI documentation](http://localhost:8000/docs) while the backend is running
+
+---
+
+## License
+
+MIT License. Created by Rajeev K.
