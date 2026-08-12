@@ -3,7 +3,7 @@
 ### **The Semantic Cinema Engine.**
 > "Describe the vibe. Discover the film."
 
-Nebula is a movie discovery platform that moves beyond simple keyword matching. It leverages **OpenAI Embeddings** and **Pinecone Vector Search** to understand the "vibe" of cinema through natural language.
+Nebula is a movie discovery platform that moves beyond simple keyword matching. It uses **SentenceTransformer embeddings** and **Pinecone Vector Search** to understand the "vibe" of cinema through natural language.
 
 ---
 
@@ -41,8 +41,7 @@ A powerful, responsive movie catalog designed for organized browsing.
 - **Watchlist & Diary**: Save movies to your watchlist or log them in your personal diary with ratings and reviews.
 - **Social Activity**: Search and follow other users to explore their diaries and discover new cinematic tastes.
 - **Interactive Posters**: 3D tilt-and-glare effects on movie cards that respond to your mouse movement.
-- **Supabase Sync**: Your profile, lists, and activity are synced to the cloud via Supabase, accessible from anywhere.
-- **Persistent State**: PostgreSQL integration for user watchlists and recommendation history/preferences.
+- **Account Sync**: The current implementation syncs profiles, lists, and activity through Supabase while a backend-owned PostgreSQL replacement is built.
 
 ---
 
@@ -50,12 +49,45 @@ A powerful, responsive movie catalog designed for organized browsing.
 
 - **Frontend**: `Next.js 16`, `React`, `Framer Motion`, `react-force-graph-2d`, `Zustand`.
 - **Backend**: `FastAPI` (Python 3.11).
-- **AI/ML/Vector**: `OpenAI Embeddings`, `Pinecone Vector DB`, `SentenceTransformers`.
-- **Database/Auth**: `Supabase`, `PostgreSQL` (persistent state), `Redis` (caching).
+- **AI/ML/Vector**: `SentenceTransformers`, `Pinecone Vector DB`.
+- **Data/Auth**: `Supabase` (user/social data), `Redis` (ephemeral caching and rate limits).
 - **CI/CD**: `GitHub Actions` (automated tests, linting, Docker builds).
 - **Data Source**: `The Movie Database (TMDB)`.
 
 ---
+
+## Data ownership and migration
+
+The current runtime uses one authoritative store per responsibility:
+
+- **Supabase** owns authentication, profiles, watchlists, diary entries, follows, friend requests, notifications, and realtime user/social updates.
+- **Pinecone** owns searchable movie vectors and retrieval metadata.
+- **Redis** stores disposable semantic-search cache entries and rate-limit counters.
+- **Browser localStorage** supports guests and caches the latest account state. After sign-in, Supabase data replaces that cache; it is not a second account database.
+- **FastAPI** currently owns semantic search, embedding, and graph computation. It does not yet persist user or social records.
+
+Nebula has deliberately chosen to migrate user and social state behind FastAPI
+with backend-owned PostgreSQL, SQLAlchemy, Alembic, and authentication. Supabase
+remains authoritative only until each replacement path is implemented and
+verified; the browser will not dual-write both systems. See
+[ADR 001](docs/adr/001-backend-owned-postgresql.md) for the decision, account
+policy, tradeoffs, and milestone boundaries.
+
+---
+
+### Authentication boundary
+
+Supabase Auth establishes the browser session, and Supabase RLS authorizes access to user and social rows. The frontend does not send Supabase access tokens to FastAPI because the current semantic-search and graph endpoints use only public movie/vector data.
+
+FastAPI therefore has no protected route today and intentionally advertises no
+bearer/JWT security scheme. Backend-owned authentication is planned as a later
+milestone and is not part of the current semantic API baseline.
+
+---
+
+### Backend request flow
+
+FastAPI routers translate HTTP input and errors. `SearchService` owns search/graph use cases, calls the injectable `EmbeddingService` and `PineconeRepository`, and delegates cosine-similarity math to `GraphService`. Redis access is isolated in `CacheRepository`. Concrete model, Pinecone, and Redis clients are created and closed through FastAPI lifespan, so importing the app during tests performs no live initialization.
 
 ##  Getting Started
 
@@ -65,7 +97,6 @@ A powerful, responsive movie catalog designed for organized browsing.
 - **Python**: `3.11` or higher
 - **Docker**: Optional, for containerized execution
 - **API Keys**: 
-  - [OpenAI](https://platform.openai.com/) (for embeddings)
   - [Pinecone](https://www.pinecone.io/) (vector database)
   - [TMDB](https://www.themoviedb.org/documentation/api) (movie metadata)
   - [Supabase](https://supabase.com/) (auth and user data)
@@ -90,7 +121,7 @@ You can run Nebula either using Docker (recommended for quick start) or manually
 
 #### Option A: Running with Docker (Recommended)
 
-This will spin up the frontend, backend, and potentially Redis (if configured) in containers.
+This starts the frontend and backend containers. Pinecone, Supabase, and Redis are configured as external services.
 
 ```bash
 docker-compose up --build
@@ -152,16 +183,18 @@ python ingest.py  # Follow internal instructions for data source
 
 ```text
 Nebula/
-├── backend/            # FastAPI, Vector Search logic
-│   ├── main.py         # Primary API Entrypoint
-│   ├── routes/         # Modular API Route handlers
-│   └── dependencies.py # Shared resources (Model, Index)
-├── frontend/           # Next.js Application
-│   ├── app/            # App Router & Main Entry points
-│   ├── components/     # Interactive UI (Graph, Browser, Panels)
-│   ├── store/          # Zustand State Architecture
-│   └── lib/            # API Clients & Utilities
-└── docker-compose.yml  # Container Orchestration
+|-- backend/
+|   |-- main.py          # App factory and lifespan
+|   |-- config.py        # Environment-backed settings
+|   |-- dependencies.py  # FastAPI dependency wiring
+|   |-- api/             # HTTP routers
+|   |-- services/        # Search orchestration, embeddings, graph math
+|   |-- repositories/    # Pinecone and Redis adapters
+|   |-- schemas/         # Request contracts
+|   `-- tests/           # Backend unit/integration tests
+|-- frontend/            # Next.js application
+|-- scripts/             # TMDB/Pinecone ingestion and utilities
+`-- docker-compose.yml   # Container orchestration
 ```
 
 ---

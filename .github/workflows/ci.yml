@@ -48,7 +48,6 @@ jobs:
     - name: Run Backend Tests
       env:
         TESTING: "true"
-        DATABASE_URL: "postgresql+asyncpg://nebula:nebula_secret@localhost:5432/nebula_db"
         REDIS_URL: "redis://localhost:6379/0"
         PYTHONPATH: .
       run: pytest backend/tests

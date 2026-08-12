@@ -62,6 +62,10 @@ export const useAppStore = create((set, get) => ({
     setProfile: (profile) => set({ profile }),
 
     // ─── Watchlist Feature ───
+    // Supabase is authoritative for signed-in users. localStorage is limited to
+    // guest persistence and a browser cache of the latest Supabase state; syncStore
+    // intentionally replaces that cache with account data after authentication.
+
     watchlist: typeof window !== 'undefined' && localStorage.getItem('nebula_watchlist')
         ? JSON.parse(localStorage.getItem('nebula_watchlist'))
         : [],
