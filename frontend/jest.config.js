@@ -13,7 +13,8 @@ const customJestConfig = {
     '^@/(.*)$': '<rootDir>/$1',
     '^react-force-graph-2d$': '<rootDir>/__mocks__/react-force-graph-2d.js',
   },
-  modulePathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/'],
+  modulePathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/', '<rootDir>/e2e/'],
+  testPathIgnorePatterns: ['<rootDir>/e2e/'],
 }
 
 module.exports = createJestConfig(customJestConfig)

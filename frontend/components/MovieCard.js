@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useAppStore } from '@/store/useAppStore';
+import { useWatchlist } from '@/lib/api/hooks';
 import StarRating from './StarRating';
 
 // --- Bookmark SVG Icons ---
@@ -19,8 +20,7 @@ const BookmarkFilled = () => (
 
 const MovieCard = ({ movie, onClick, onSeeInGraph, priority = false }) => {
     const [isHovered, setIsHovered] = useState(false);
-    const watchlist = useAppStore((state) => state.watchlist);
-    const toggleWatchlist = useAppStore((state) => state.toggleWatchlist);
+    const { items: watchlist, toggle: toggleWatchlist } = useWatchlist();
     const userRatings = useAppStore((state) => state.userRatings);
     
     const isBookmarked = watchlist.some(m => m.id === movie.id);
@@ -62,7 +62,7 @@ const MovieCard = ({ movie, onClick, onSeeInGraph, priority = false }) => {
         e.stopPropagation();
         setBookmarkAnimating(true);
         setTimeout(() => setBookmarkAnimating(false), 350);
-        toggleWatchlist(movie);
+        toggleWatchlist(movie).catch(() => {});
     }, [movie, toggleWatchlist]);
 
     return (
@@ -160,6 +160,7 @@ const MovieCard = ({ movie, onClick, onSeeInGraph, priority = false }) => {
 
             {/* Bookmark Button */}
             <button
+                aria-label={isBookmarked ? `Remove ${movie.title} from watchlist` : `Add ${movie.title} to watchlist`}
                 onClick={handleBookmark}
                 style={{
                     position: 'absolute',

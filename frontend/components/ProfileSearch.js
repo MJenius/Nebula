@@ -1,8 +1,8 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useAppStore } from '@/store/useAppStore';
-import { supabase } from '@/lib/supabase';
+import { usersApi } from '@/lib/api';
+import { userMessage } from '@/lib/api/client';
 import { Search, User, Star, MessageSquare, ArrowRight, Loader2, AlertCircle } from 'lucide-react';
 
 export default function ProfileSearch({ isOpen, onClose, onSelectUser }) {
@@ -11,55 +11,28 @@ export default function ProfileSearch({ isOpen, onClose, onSelectUser }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const handleSearch = async (val) => {
-    setQuery(val);
+  const handleSearch = async (value) => {
+    setQuery(value);
     setError(null);
-    if (val.length < 2) {
+    if (value.length < 2) {
       setResults([]);
       return;
     }
-
     setLoading(true);
-    // Simplified query first to confirm profiles table works
-    const { data, error: searchError } = await supabase
-      .from('profiles')
-      .select('username, id, diary_entries(rating)')
-      .ilike('username', `%${val}%`)
-      .limit(10);
-
-    if (searchError) {
-      console.error("Profile search full error:", JSON.stringify(searchError, null, 2));
-      // Fallback: try without the join if join failed
-      if (searchError.message?.includes('diary_entries')) {
-        const { data: fallbackData, error: fallbackError } = await supabase
-          .from('profiles')
-          .select('username, id')
-          .ilike('username', `%${val}%`)
-          .limit(10);
-
-        if (!fallbackError && fallbackData) {
-          setResults(fallbackData.map(p => ({ ...p, count: 0, avg: '0.0' })));
-        } else {
-          setError(fallbackError || searchError);
-        }
-      } else {
-        setError(searchError);
-      }
+    try {
+      const data = await usersApi.search(value);
+      setResults(data.items.map((user) => ({
+        ...user,
+        count: user.diary_count,
+        avg: user.average_rating?.toFixed(1) || '0.0',
+      })));
+    } catch (err) {
+      setError(userMessage(err, 'User search is unavailable right now.'));
+    } finally {
+      setLoading(false);
     }
-
-    if (data) {
-      console.log("Search results data:", data);
-      const formatted = data.map(p => ({
-        ...p,
-        count: p.diary_entries?.length || 0,
-        avg: p.diary_entries?.length
-          ? (p.diary_entries.reduce((acc, curr) => acc + (curr.rating || 0), 0) / p.diary_entries.length).toFixed(1)
-          : '0.0'
-      }));
-      setResults(formatted);
-    }
-    setLoading(false);
   };
+
 
   return (
     <AnimatePresence>
@@ -118,7 +91,7 @@ export default function ProfileSearch({ isOpen, onClose, onSelectUser }) {
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between'
                   }}
                   whileHover={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(249,115,22,0.2)' }}
-                  onClick={() => onSelectUser(user.id)}
+                  onClick={() => onSelectUser(user)}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                     <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'linear-gradient(135deg,rgba(249,115,22,0.1),rgba(249,115,22,0.2))', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

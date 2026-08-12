@@ -1,9 +1,10 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAppStore } from '@/store/useAppStore';
-import { supabase } from '@/lib/supabase';
-import { X, User, LogIn, Mail, Lock, Loader2, Github, AlertCircle } from 'lucide-react';
+import { mergeGuestData } from '@/lib/api/guest';
+import { userMessage } from '@/lib/api/client';
+import { X, User, LogIn, Mail, Lock, Loader2, AlertCircle } from 'lucide-react';
 
 export default function AuthModal({ isOpen, onClose }) {
   const [isLogin, setIsLogin] = useState(true);
@@ -12,86 +13,44 @@ export default function AuthModal({ isOpen, onClose }) {
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const login = useAppStore(state => state.login);
+  const register = useAppStore(state => state.register);
+  const guestDiaryCount = useAppStore(state => state.diaryEntries.length);
 
-  const setUser = useAppStore(state => state.setUser);
-  const setSession = useAppStore(state => state.setSession);
-  const syncStore = useAppStore(state => state.syncStore);
-
-  const handleAuth = async (e) => {
-    e.preventDefault();
+  const handleAuth = async (event) => {
+    event.preventDefault();
     setLoading(true);
     setError(null);
-
     try {
       if (isLogin) {
-        const { data, error: authError } = await supabase.auth.signInWithPassword({
-          email,
-          password
-        });
-        if (authError) throw authError;
-        setUser(data.user);
-        setSession(data.session);
-      } else {
-        const { data: authData, error: authError } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: { username }
-          }
-        });
-        if (authError) throw authError;
-
-        if (!authData.user) throw new Error("Signup failed - no user returned.");
-
-        // Create Profile (using upsert in case of retry)
-        // Best effort: The DB Trigger in supabase_schema.sql should handle this automatically.
-        const { error: profileError } = await supabase.from('profiles').upsert({
-          id: authData.user.id,
-          username: username || email.split('@')[0],
-          updated_at: new Date().toISOString(),
-        });
-        
-        if (profileError) {
-          console.warn("Manual profile creation failed (this is expected if RLS is strict or trigger already ran):", profileError.message);
-          // We don't throw here because if the user was created in auth.users, 
-          // they can still log in, and the trigger likely handled the profile.
-        }
-        
-        if (authData.session) {
-          setUser(authData.user);
-          setSession(authData.session);
-        } else {
-          // Email confirmation is likely enabled
-          setError("Account created! Please check your email to confirm your account before signing in.");
-          setLoading(false);
+        await login({ identifier: email, password });
+        const importDiary = guestDiaryCount > 0 && window.confirm(
+          `Import ${guestDiaryCount} guest diary ${guestDiaryCount === 1 ? 'entry' : 'entries'} into this account?`
+        );
+        const result = await mergeGuestData({ importDiary });
+        if (result.watchlistFailed || (importDiary && result.diaryPreserved)) {
+          setError('Signed in, but some guest items could not be imported and were kept locally.');
           return;
         }
+        onClose();
+      } else {
+        await register({ email, username, password });
+        setIsLogin(true);
+        setError('Account created. Sign in with your new credentials.');
       }
-      await syncStore();
-      onClose();
     } catch (err) {
-      console.error("Auth process error:", err);
-      let msg = err.message || "An unexpected error occurred";
-      
-      if (msg.includes("fetch")) {
-        msg = "Unable to reach authentication server. Please check your internet connection or Supabase configuration.";
-      } else if (msg.includes("Invalid login credentials")) {
-        msg = "Invalid email or password. If you just signed up, please ensure you confirmed your email (if enabled) or try creating a new account.";
-      } else if (msg.includes("Email not confirmed")) {
-        msg = "Please check your email and confirm your account before signing in.";
-      }
-      
-      setError(msg);
+      setError(userMessage(
+        err,
+        isLogin
+          ? 'Unable to sign in. Check your email or username and password.'
+          : 'Unable to create the account. Please try again.'
+      ));
     } finally {
       setLoading(false);
     }
   };
 
-  const signInWithGithub = async () => {
-    await supabase.auth.signInWithOAuth({
-      provider: 'github'
-    });
-  };
+
 
   return (
     <AnimatePresence>
@@ -201,7 +160,7 @@ export default function AuthModal({ isOpen, onClose }) {
                 <div style={{ position: 'relative' }}>
                   <User style={{ position: 'absolute', left: '18px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} size={20} />
                   <input 
-                    type="text" placeholder="Username" 
+                    type="text" placeholder="Username" minLength={3} maxLength={30} pattern="[a-z0-9_]+"
                     value={username} onChange={(e) => setUsername(e.target.value)} 
                     required 
                     style={{ 
@@ -234,7 +193,7 @@ export default function AuthModal({ isOpen, onClose }) {
               <div style={{ position: 'relative' }}>
                 <Lock style={{ position: 'absolute', left: '18px', top: '50%', transform: 'translateY(-50%)', color: '#64748b' }} size={20} />
                 <input 
-                  type="password" placeholder="Password" 
+                  type="password" placeholder="Password" minLength={isLogin ? 1 : 12} maxLength={128}
                   value={password} onChange={(e) => setPassword(e.target.value)} 
                   required 
                   style={{ 
@@ -268,26 +227,6 @@ export default function AuthModal({ isOpen, onClose }) {
               </button>
             </form>
 
-            <div style={{ margin: '32px 0', display: 'flex', alignItems: 'center', gap: '16px' }}>
-              <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.06)' }} />
-              <span style={{ color: '#475569', fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '2px' }}>OR</span>
-              <div style={{ flex: 1, height: '1px', background: 'rgba(255,255,255,0.06)' }} />
-            </div>
-
-            <button
-              onClick={signInWithGithub}
-              style={{ 
-                width: '100%', padding: '14px', borderRadius: '16px', 
-                background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', 
-                color: '#fff', fontSize: '14px', fontWeight: 600, 
-                cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px',
-                transition: 'all 0.2s ease'
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.2)'; }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.03)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)'; }}
-            >
-              <Github size={20} /> Continue with GitHub
-            </button>
 
             <p style={{ marginTop: '40px', textAlign: 'center', color: '#64748b', fontSize: '15px' }}>
               {isLogin ? "New to Nebula?" : "Already an explorer?"}{' '}

@@ -1,12 +1,10 @@
 'use client';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useAppStore } from '@/store/useAppStore';
+import { useWatchlist } from '@/lib/api/hooks';
 import { X, Trash2, Bookmark } from 'lucide-react';
 
 export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
-    const watchlist = useAppStore((state) => state.watchlist);
-    const toggleWatchlist = useAppStore((state) => state.toggleWatchlist);
-    const clearWatchlist = useAppStore((state) => state.clearWatchlist);
+    const { items: watchlist, toggle: toggleWatchlist, clear: clearWatchlist, isPending, error } = useWatchlist();
 
     return (
         <AnimatePresence>
@@ -64,6 +62,7 @@ export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
                         </div>
 
                         {/* List Area */}
+                        {error && <p role="alert" style={{ color: '#fca5a5', padding: '0 20px' }}>Unable to update your watchlist.</p>}
                         <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }} className="hide-scrollbar">
                             {watchlist.length === 0 ? (
                                 <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', opacity: 0.3, gap: '16px' }}>
@@ -97,6 +96,7 @@ export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
                                         >
                                             <img
                                                 src={movie.poster ? `https://image.tmdb.org/t/p/w92${movie.poster}` : null}
+                                                alt={movie.title || 'Movie poster'}
                                                 style={{ width: '60px', height: '90px', objectFit: 'cover', borderRadius: '6px' }}
                                             />
                                             <div style={{ flex: 1, minWidth: 0 }}>
@@ -109,7 +109,7 @@ export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
                                             <button
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    toggleWatchlist(movie);
+                                                    toggleWatchlist(movie).catch(() => {});
                                                 }}
                                                 style={{
                                                     background: 'transparent',
@@ -135,6 +135,7 @@ export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
                             <div style={{ padding: '20px', borderTop: '1px solid rgba(255,255,255,0.05)', background: 'rgba(0,0,0,0.2)' }}>
                                 <button
                                     onClick={clearWatchlist}
+                                    disabled={isPending}
                                     style={{
                                         width: '100%',
                                         padding: '12px',

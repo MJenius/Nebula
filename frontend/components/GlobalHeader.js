@@ -2,9 +2,10 @@
 import { useState, useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '@/store/useAppStore';
-import { supabase } from '@/lib/supabase';
-import { User, LogOut, Bookmark, Book, Compass, Search, Bell, Settings, UserCircle, ChevronDown } from 'lucide-react';
+import { notificationsApi, socialApi } from '@/lib/api';
+import { User, LogOut, Bookmark, Book, Compass, Search, UserCircle } from 'lucide-react';
 import AuthModal from './AuthModal';
 import DiaryPanel from './DiaryPanel';
 import WatchlistPanel from './WatchlistPanel';
@@ -16,45 +17,25 @@ export default function GlobalHeader() {
   const [isDiaryOpen, setIsDiaryOpen] = useState(false);
   const [isWatchlistOpen, setIsWatchlistOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
-  const [selectedProfileId, setSelectedProfileId] = useState(null);
+  const [selectedProfile, setSelectedProfile] = useState(null);
   const [scrolled, setScrolled] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [handledRequests, setHandledRequests] = useState(() => new Set());
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
 
   const user = useAppStore(state => state.user);
   const profile = useAppStore(state => state.profile);
   const view = useAppStore(state => state.view);
   const setView = useAppStore(state => state.setView);
-  const setUser = useAppStore(state => state.setUser);
-  const setSession = useAppStore(state => state.setSession);
-  const setProfile = useAppStore(state => state.setProfile);
+  const logout = useAppStore(state => state.logout);
   const setSelectedMovie = useAppStore(state => state.setSelectedMovie);
-  const syncStore = useAppStore(state => state.syncStore);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
     window.addEventListener('scroll', handleScroll);
-
-    // Auth Listener
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) syncStore();
-    });
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) syncStore();
-    });
-
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-      subscription.unsubscribe();
-    };
+    return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   // Dropdown Click-away listener
@@ -68,58 +49,50 @@ export default function GlobalHeader() {
     window.addEventListener('click', handleClickOutside);
     return () => window.removeEventListener('click', handleClickOutside);
   }, [isDropdownOpen]);
-
-  useEffect(() => {
-    if (user) {
-      fetchNotifications();
-      const channel = supabase
-        .channel('schema-db-changes')
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
-          (payload) => {
-            setNotifications(prev => [payload.new, ...prev]);
-            setUnreadCount(prev => prev + 1);
-          }
-        )
-        .subscribe();
-      return () => supabase.removeChannel(channel);
-    }
-  }, [user]);
-
-  const fetchNotifications = async () => {
-    if (!user) return;
-    const { data } = await supabase
-      .from('notifications')
-      .select('*, actor:profiles!actor_id(username)')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(10);
-
-    if (data) {
-      setNotifications(data);
-      setUnreadCount(data.filter(n => !n.is_read).length);
-    }
+  const notificationsQuery = useQuery({
+    queryKey: ['notifications'],
+    queryFn: notificationsApi.list,
+    enabled: Boolean(user),
+    refetchInterval: 45_000,
+    staleTime: 15_000,
+  });
+  const unreadQuery = useQuery({
+    queryKey: ['notifications', 'unread'],
+    queryFn: notificationsApi.unreadCount,
+    enabled: Boolean(user),
+    refetchInterval: 45_000,
+    staleTime: 15_000,
+  });
+  const notifications = notificationsQuery.data?.items || [];
+  const unreadCount = unreadQuery.data?.unread_count || 0;
+  const refreshNotifications = () => {
+    queryClient.invalidateQueries({ queryKey: ['notifications'] });
   };
+  const markAllRead = useMutation({
+    mutationFn: notificationsApi.markAllRead,
+    onSuccess: refreshNotifications,
+  });
+  const transitionRequest = useMutation({
+    mutationFn: ({ requestId, action }) => socialApi.transitionRequest(requestId, action),
+    onSuccess: (_, variables) => {
+      setHandledRequests((current) => new Set(current).add(variables.requestId));
+      refreshNotifications();
+    },
+  });
 
-  const markNotificationsAsRead = async () => {
-    if (!user || unreadCount === 0) return;
-    await supabase.from('notifications').update({ is_read: true }).eq('user_id', user.id).eq('is_read', false);
-    setUnreadCount(0);
-    setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+  const markNotificationsAsRead = () => {
+    if (unreadCount && !markAllRead.isPending) markAllRead.mutate();
   };
-
   const handleLogout = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setSession(null);
-    setProfile(null);
-    // Clear local storage for next user
-    localStorage.removeItem('nebula_watchlist');
-    localStorage.removeItem('nebula_logs');
-    localStorage.removeItem('nebula_ratings');
-    window.location.reload();
+    await logout();
+    queryClient.clear();
+    setIsDropdownOpen(false);
   };
+  const notificationText = (notification) => notification.type === 'follow'
+    ? 'followed you'
+    : 'sent you a friend request';
+
+
 
   return (
     <>
@@ -216,6 +189,7 @@ export default function GlobalHeader() {
           {user ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '16px', paddingLeft: '16px', borderLeft: '1px solid rgba(255,255,255,0.1)' }}>
               <button
+                aria-label="Open watchlist"
                 suppressHydrationWarning={true}
                 onClick={() => setIsWatchlistOpen(true)}
                 style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
@@ -223,6 +197,7 @@ export default function GlobalHeader() {
                 <Bookmark size={18} suppressHydrationWarning={true} />
               </button>
               <button
+                aria-label="Open diary"
                 suppressHydrationWarning={true}
                 onClick={() => setIsDiaryOpen(true)}
                 style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
@@ -232,6 +207,8 @@ export default function GlobalHeader() {
 
               <div style={{ position: 'relative' }}>
                 <div
+                  role="button"
+                  aria-label="Open account menu"
                   className="profile-toggle-btn"
                   suppressHydrationWarning={true}
                   onClick={(e) => {
@@ -288,7 +265,7 @@ export default function GlobalHeader() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <button
                           suppressHydrationWarning={true}
-                          onClick={() => { setSelectedProfileId(user.id); setIsDropdownOpen(false); }}
+                          onClick={() => { setSelectedProfile(user); setIsDropdownOpen(false); }}
                           style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', background: 'transparent', border: 'none', color: '#fff', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', textAlign: 'left' }}
                         >
                           <UserCircle size={16} color="#f97316" suppressHydrationWarning={true} /> View Profile
@@ -302,13 +279,27 @@ export default function GlobalHeader() {
                           {notifications.length === 0 ? (
                             <p style={{ padding: '12px', fontSize: '12px', color: '#475569', textAlign: 'center', fontStyle: 'italic' }}>No new alerts</p>
                           ) : notifications.map(n => (
-                            <div key={n.id} style={{ padding: '10px 12px', borderRadius: '10px', background: n.is_read ? 'transparent' : 'rgba(249,115,22,0.05)', display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '4px' }}>
-                              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: n.is_read ? 'transparent' : '#f97316' }} />
+                            <div key={n.id} style={{ padding: '10px 12px', borderRadius: '10px', background: n.read_at ? 'transparent' : 'rgba(249,115,22,0.05)', display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '4px' }}>
+                              <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: n.read_at ? 'transparent' : '#f97316' }} />
                               <div style={{ flex: 1 }}>
                                 <p style={{ fontSize: '12px', color: '#fff', margin: 0 }}>
-                                  <span style={{ fontWeight: 800, color: '#f97316' }}>{n.actor?.username || 'Somebody'}</span> {n.content}
+                                  <span style={{ fontWeight: 800, color: '#f97316' }}>{n.actor_username || n.payload?.username_snapshot || 'Somebody'}</span> {notificationText(n)}
                                 </p>
                                 <p style={{ fontSize: '9px', color: '#475569', margin: '2px 0 0' }}>{new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                                {n.type === 'friend_request_received' && n.payload?.friend_request_id && !handledRequests.has(n.payload.friend_request_id) && (
+                                  <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
+                                    <button
+                                      disabled={transitionRequest.isPending}
+                                      onClick={() => transitionRequest.mutate({ requestId: n.payload.friend_request_id, action: 'accept' })}
+                                      style={{ border: 0, borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', background: '#f97316', color: '#000', fontSize: '10px', fontWeight: 800 }}
+                                    >Accept</button>
+                                    <button
+                                      disabled={transitionRequest.isPending}
+                                      onClick={() => transitionRequest.mutate({ requestId: n.payload.friend_request_id, action: 'reject' })}
+                                      style={{ border: '1px solid #475569', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', background: 'transparent', color: '#94a3b8', fontSize: '10px' }}
+                                    >Reject</button>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -359,18 +350,18 @@ export default function GlobalHeader() {
       <ProfileSearch
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
-        onSelectUser={(uid) => {
-          setSelectedProfileId(uid);
+        onSelectUser={(selectedUser) => {
+          setSelectedProfile(selectedUser);
           setIsSearchOpen(false);
         }}
       />
       <UserProfilePanel
-        userId={selectedProfileId}
-        isOpen={!!selectedProfileId}
-        onClose={() => setSelectedProfileId(null)}
+        selectedUser={selectedProfile}
+        isOpen={!!selectedProfile}
+        onClose={() => setSelectedProfile(null)}
         onMovieClick={(movie) => {
           setSelectedMovie(movie);
-          setSelectedProfileId(null);
+          setSelectedProfile(null);
         }}
       />
     </>
