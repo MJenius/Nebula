@@ -36,10 +36,13 @@ def public_app():
     return app
 
 
-def test_openapi_declares_no_authentication_scheme():
+def test_openapi_protects_only_authenticated_auth_routes():
     schema = public_app().openapi()
 
-    assert "securitySchemes" not in schema.get("components", {})
+    schemes = schema["components"]["securitySchemes"]
+    assert schemes["HTTPBearer"] == {"type": "http", "scheme": "bearer"}
+    assert schema["paths"]["/api/auth/me"]["get"]["security"]
+    assert schema["paths"]["/api/auth/logout-all"]["post"]["security"]
     for path in (
         "/api/search",
         "/search",

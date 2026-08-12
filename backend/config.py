@@ -14,6 +14,20 @@ DEFAULT_CORS_ORIGINS = (
 
 @dataclass(frozen=True)
 class Settings:
+    database_url: str | None = None
+    database_pool_size: int = 5
+    database_max_overflow: int = 10
+    database_pool_timeout: int = 30
+    database_pool_recycle: int = 1800
+    jwt_secret: str | None = None
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "nebula-api"
+    jwt_audience: str = "nebula-web"
+    access_token_ttl_minutes: int = 15
+    refresh_token_ttl_days: int = 30
+    refresh_cookie_name: str = "nebula_refresh"
+    refresh_cookie_secure: bool = False
+    refresh_cookie_samesite: str = "lax"
     pinecone_api_key: str | None = None
     pinecone_index_name: str = "nebula-index"
     embedding_model_name: str = "all-MiniLM-L6-v2"
@@ -36,6 +50,24 @@ class Settings:
         origins = os.getenv("CORS_ORIGINS")
         return cls(
             pinecone_api_key=os.getenv("PINECONE_API_KEY") or None,
+            database_url=os.getenv("DATABASE_URL") or None,
+            database_pool_size=int(os.getenv("DATABASE_POOL_SIZE") or "5"),
+            database_max_overflow=int(os.getenv("DATABASE_MAX_OVERFLOW") or "10"),
+            database_pool_timeout=int(os.getenv("DATABASE_POOL_TIMEOUT") or "30"),
+            database_pool_recycle=int(os.getenv("DATABASE_POOL_RECYCLE") or "1800"),
+            jwt_secret=os.getenv("JWT_SECRET") or None,
+            jwt_algorithm=os.getenv("JWT_ALGORITHM") or "HS256",
+            jwt_issuer=os.getenv("JWT_ISSUER") or "nebula-api",
+            jwt_audience=os.getenv("JWT_AUDIENCE") or "nebula-web",
+            access_token_ttl_minutes=int(os.getenv("ACCESS_TOKEN_TTL_MINUTES") or "15"),
+            refresh_token_ttl_days=int(os.getenv("REFRESH_TOKEN_TTL_DAYS") or "30"),
+            refresh_cookie_name=os.getenv("REFRESH_COOKIE_NAME") or "nebula_refresh",
+            refresh_cookie_secure=(
+                (os.getenv("REFRESH_COOKIE_SECURE") or "false").lower() == "true"
+            ),
+            refresh_cookie_samesite=(
+                os.getenv("REFRESH_COOKIE_SAMESITE") or "lax"
+            ).lower(),
             pinecone_index_name=os.getenv("PINECONE_INDEX_NAME") or "nebula-index",
             embedding_model_name=(
                 os.getenv("EMBEDDING_MODEL_NAME") or "all-MiniLM-L6-v2"

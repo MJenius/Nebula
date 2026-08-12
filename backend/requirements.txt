@@ -13,3 +13,13 @@ tqdm>=4.66.0
 # Caching and rate limiting
 redis==5.2.1
 orjson==3.10.15
+
+# PostgreSQL persistence and migrations
+SQLAlchemy[asyncio]==2.0.51
+asyncpg==0.31.0
+alembic==1.18.5
+
+# Authentication
+argon2-cffi==25.1.0
+PyJWT==2.13.0
+email-validator==2.3.0

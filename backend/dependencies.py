@@ -2,11 +2,17 @@ import logging
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.database import get_db_session
 from backend.repositories.cache import CacheRepository
+from backend.schemas.auth import AuthenticatedUser
+from backend.services.auth import AuthService, InvalidCredentials
 from backend.services.search import SearchService
 
 
+bearer_scheme = HTTPBearer(auto_error=False)
 logger = logging.getLogger(__name__)
 
 
@@ -19,6 +25,41 @@ def get_search_service(request: Request) -> SearchService:
 
 def get_cache_repository(request: Request) -> CacheRepository | None:
     return request.app.state.cache_repository
+
+
+def get_auth_service(request: Request) -> AuthService:
+    service = request.app.state.auth_service
+    if service is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication service is unavailable",
+        )
+    return service
+
+
+async def get_current_user(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(bearer_scheme),
+    ],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    service: Annotated[AuthService, Depends(get_auth_service)],
+) -> AuthenticatedUser:
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        user = await service.authenticate_access(session, credentials.credentials)
+    except InvalidCredentials:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid authentication credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+    return AuthenticatedUser.model_validate(user)
 
 
 async def rate_limiter(
