@@ -238,4 +238,4 @@ Nebula/
 
 ## License
 
-MIT License. Created by Rajeev K.
+MIT License. Created by Rajeev K, Mevin Jose.
