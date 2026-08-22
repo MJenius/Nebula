@@ -113,3 +113,14 @@ test('a non-auth failure after successful refresh preserves the new session', as
   expect(getAccessToken()).toBe('fresh');
   expect(lost).not.toHaveBeenCalled();
 });
+
+test('reads the stable backend error envelope', async () => {
+  fetch.mockResolvedValue(response(403, {
+    error: { code: 'FORBIDDEN', message: 'You do not have permission', request_id: 'request-1' },
+  }));
+
+  await expect(apiRequest('/api/watchlist', { auth: false })).rejects.toMatchObject({
+    status: 403,
+    detail: 'You do not have permission',
+  });
+});

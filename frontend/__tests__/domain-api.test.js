@@ -48,6 +48,14 @@ test('diary create, update, and delete preserve rewatch fields and server ids', 
   expect(fetch.mock.calls[2][0]).toContain('/api/diary/server-id');
 });
 
+test('diary review without a rating sends null instead of invalid zero', async () => {
+  await diaryApi.create({ id: '7', title: 'Primer', date: '2026-08-12', rating: 5.193, personalRating: 0, review: 'Dense' });
+  await diaryApi.update('server-id', { personalRating: 0 });
+
+  expect(JSON.parse(fetch.mock.calls[0][1].body).rating).toBeNull();
+  expect(JSON.parse(fetch.mock.calls[1][1].body).rating).toBeNull();
+});
+
 test('social actions and notification operations use state-machine endpoints', async () => {
   await socialApi.follow('user-b');
   await socialApi.unfollow('user-b');

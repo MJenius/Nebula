@@ -27,6 +27,7 @@ export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
 
                     {/* Panel */}
                     <motion.div
+                        data-testid="watchlist-panel"
                         initial={{ x: '100%' }}
                         animate={{ x: 0 }}
                         exit={{ x: '100%' }}
@@ -56,8 +57,8 @@ export default function WatchlistPanel({ isOpen, onClose, onMovieClick }) {
                                     {watchlist.length} {watchlist.length === 1 ? 'movie' : 'movies'} saved
                                 </p>
                             </div>
-                            <button onClick={onClose} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#94a3b8', padding: '8px', borderRadius: '50%', cursor: 'pointer' }}>
-                                <X size={20} />
+                            <button aria-label="Close watchlist" onClick={onClose} style={{ background: 'rgba(255,255,255,0.05)', border: 'none', color: '#94a3b8', padding: 0, borderRadius: '50%', cursor: 'pointer', width: 36, minWidth: 36, height: 36, flex: '0 0 36px', lineHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                <X size={20} style={{ display: 'block' }} />
                             </button>
                         </div>
 

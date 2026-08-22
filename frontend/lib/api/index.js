@@ -68,7 +68,7 @@ export function movieSnapshot(movie) {
 export function diaryPayload(entry) {
   return {
     ...movieSnapshot(entry),
-    rating: entry.rating ?? entry.personalRating ?? null,
+    rating: (entry.personalRating ?? entry.rating) || null,
     review: entry.review ?? null,
     watched_at: entry.watched_at || entry.date,
     rewatch: entry.rewatch ?? false,
@@ -77,7 +77,7 @@ export function diaryPayload(entry) {
 
 function diaryChanges(changes) {
   const payload = {};
-  if ('rating' in changes || 'personalRating' in changes) payload.rating = changes.rating ?? changes.personalRating;
+  if ('rating' in changes || 'personalRating' in changes) payload.rating = (changes.rating ?? changes.personalRating) || null;
   if ('review' in changes) payload.review = changes.review;
   if ('watched_at' in changes || 'date' in changes) payload.watched_at = changes.watched_at || changes.date;
   if ('rewatch' in changes) payload.rewatch = changes.rewatch;

@@ -264,6 +264,7 @@ export default function Home() {
 
           {/* Movie Detail Panel (Right Side) */}
           <MovieDetailPanel
+            key={selectedEngineMovie?.id || 'no-engine-movie'}
             selectedMovie={selectedEngineMovie}
             onClose={() => setSelectedEngineMovie(null)}
             similarMovies={selectedEngineMovie ? getSimilarMovies(selectedEngineMovie, graphData.links, graphData.nodes) : []}
@@ -300,6 +301,7 @@ export default function Home() {
           }}
         />
         <MovieDetailPanel
+          key={selectedMovie?.id || 'no-browse-movie'}
           selectedMovie={selectedMovie}
           onClose={() => setSelectedMovie(null)}
           similarMovies={[]}

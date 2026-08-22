@@ -47,7 +47,7 @@ export default function DiaryPanel({ isOpen, onClose, onMovieClick }) {
           <motion.aside initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} style={{ position: 'fixed', top: 80, right: 0, width: 450, maxWidth: '100vw', height: 'calc(100vh - 80px)', background: '#0a0a0a', borderLeft: '1px solid #f9731633', zIndex: 9000, color: '#fff', display: 'flex', flexDirection: 'column' }}>
             <header style={{ padding: 24, borderBottom: '1px solid #ffffff0d', display: 'flex', justifyContent: 'space-between' }}>
               <div><h2 style={{ margin: 0, color: '#f97316' }}>Your Diary</h2><p style={{ color: '#64748b', fontSize: 13 }}>{items.length} films logged</p></div>
-              <button aria-label="Close diary" onClick={onClose} style={{ background: '#ffffff0d', border: 0, color: '#94a3b8', borderRadius: '50%', width: 36, height: 36 }}><X size={20} /></button>
+              <button aria-label="Close diary" onClick={onClose} style={{ background: '#ffffff0d', border: 0, color: '#94a3b8', padding: 0, borderRadius: '50%', width: 36, minWidth: 36, height: 36, flex: '0 0 36px', lineHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={20} style={{ display: 'block' }} /></button>
             </header>
             {(actionError || error) && <p role="alert" style={{ color: '#fca5a5', padding: '0 24px' }}>{actionError || userMessage(error)}</p>}
             <div style={{ overflowY: 'auto', padding: 16, display: 'grid', gap: 14 }}>

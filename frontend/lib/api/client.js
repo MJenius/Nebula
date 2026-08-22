@@ -46,7 +46,7 @@ async function rawRequest(path, options = {}) {
   });
   const data = await parseResponse(response);
   if (!response.ok) {
-    throw new ApiError(response.status, data?.detail || data || 'Request failed');
+    throw new ApiError(response.status, data?.error?.message || data?.detail || data || 'Request failed');
   }
   return data;
 }

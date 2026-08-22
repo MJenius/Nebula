@@ -14,9 +14,7 @@ import UserProfilePanel from './UserProfilePanel';
 
 export default function GlobalHeader() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isDiaryOpen, setIsDiaryOpen] = useState(false);
-  const [isWatchlistOpen, setIsWatchlistOpen] = useState(false);
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [activeSidebar, setActiveSidebar] = useState(null);
   const [selectedProfile, setSelectedProfile] = useState(null);
   const [scrolled, setScrolled] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -30,7 +28,21 @@ export default function GlobalHeader() {
   const view = useAppStore(state => state.view);
   const setView = useAppStore(state => state.setView);
   const logout = useAppStore(state => state.logout);
+  const selectedMovie = useAppStore(state => state.selectedMovie);
   const setSelectedMovie = useAppStore(state => state.setSelectedMovie);
+
+  const openSidebar = (sidebar) => {
+    setSelectedMovie(null);
+    setSelectedProfile(null);
+    setActiveSidebar(sidebar);
+  };
+
+  useEffect(() => {
+    if (selectedMovie) {
+      setActiveSidebar(null);
+      setSelectedProfile(null);
+    }
+  }, [selectedMovie]);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -163,7 +175,7 @@ export default function GlobalHeader() {
         <nav style={{ display: 'flex', alignItems: 'center', gap: '24px', pointerEvents: 'auto' }}>
           <button
             suppressHydrationWarning={true}
-            onClick={() => setIsSearchOpen(true)}
+            onClick={() => openSidebar('search')}
             style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}
             onMouseEnter={(e) => e.target.style.color = '#fff'}
             onMouseLeave={(e) => e.target.style.color = '#94a3b8'}
@@ -191,7 +203,7 @@ export default function GlobalHeader() {
               <button
                 aria-label="Open watchlist"
                 suppressHydrationWarning={true}
-                onClick={() => setIsWatchlistOpen(true)}
+                onClick={() => openSidebar('watchlist')}
                 style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
               >
                 <Bookmark size={18} suppressHydrationWarning={true} />
@@ -199,7 +211,7 @@ export default function GlobalHeader() {
               <button
                 aria-label="Open diary"
                 suppressHydrationWarning={true}
-                onClick={() => setIsDiaryOpen(true)}
+                onClick={() => openSidebar('diary')}
                 style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
               >
                 <Book size={18} suppressHydrationWarning={true} />
@@ -265,7 +277,7 @@ export default function GlobalHeader() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <button
                           suppressHydrationWarning={true}
-                          onClick={() => { setSelectedProfile(user); setIsDropdownOpen(false); }}
+                          onClick={() => { setSelectedMovie(null); setActiveSidebar(null); setSelectedProfile(user); setIsDropdownOpen(false); }}
                           style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', background: 'transparent', border: 'none', color: '#fff', fontSize: '13px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', textAlign: 'left' }}
                         >
                           <UserCircle size={16} color="#f97316" suppressHydrationWarning={true} /> View Profile
@@ -339,20 +351,20 @@ export default function GlobalHeader() {
       </header>
 
       <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
-      <DiaryPanel isOpen={isDiaryOpen} onClose={() => setIsDiaryOpen(false)} onMovieClick={(movie) => {
+      <DiaryPanel isOpen={activeSidebar === 'diary'} onClose={() => setActiveSidebar(null)} onMovieClick={(movie) => {
         setSelectedMovie(movie);
-        setIsDiaryOpen(false);
+        setActiveSidebar(null);
       }} />
-      <WatchlistPanel isOpen={isWatchlistOpen} onClose={() => setIsWatchlistOpen(false)} onMovieClick={(movie) => {
+      <WatchlistPanel isOpen={activeSidebar === 'watchlist'} onClose={() => setActiveSidebar(null)} onMovieClick={(movie) => {
         setSelectedMovie(movie);
-        setIsWatchlistOpen(false);
+        setActiveSidebar(null);
       }} />
       <ProfileSearch
-        isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
+        isOpen={activeSidebar === 'search'}
+        onClose={() => setActiveSidebar(null)}
         onSelectUser={(selectedUser) => {
           setSelectedProfile(selectedUser);
-          setIsSearchOpen(false);
+          setActiveSidebar(null);
         }}
       />
       <UserProfilePanel

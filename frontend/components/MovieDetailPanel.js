@@ -39,13 +39,12 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
     };
 
 
-    return (
-        <AnimatePresence>
-            {selectedMovie && (
+    return selectedMovie ? (
                 <>
                     {/* Full Screen Backdrop for click-away */}
                     {showBackdrop && (
                         <motion.div
+                            data-testid="movie-detail-backdrop"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
@@ -61,7 +60,7 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
                         />
                     )}
                     <motion.div
-                        key="movie-detail-panel"
+                        data-testid="movie-detail-panel"
                         initial={{ x: '100%', opacity: 0 }}
                         animate={{ x: 0, opacity: 1 }}
                         exit={{ x: '100%', opacity: 0 }}
@@ -258,7 +257,5 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
                     </AnimatePresence>
                 </motion.div>
                 </>
-            )}
-        </AnimatePresence>
-    );
+    ) : null;
 }

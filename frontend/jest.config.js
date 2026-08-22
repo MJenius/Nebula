@@ -15,6 +15,17 @@ const customJestConfig = {
   },
   modulePathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/', '<rootDir>/e2e/'],
   testPathIgnorePatterns: ['<rootDir>/e2e/'],
+  collectCoverageFrom: [
+    'components/**/*.js',
+    'lib/**/*.js',
+    'store/**/*.js',
+    '!**/__mocks__/**',
+  ],
+  coverageThreshold: {
+    global: { statements: 4, branches: 6, functions: 2, lines: 4 },
+    './lib/api/': { statements: 70, branches: 60, functions: 65, lines: 70 },
+    './store/': { statements: 45, branches: 20, functions: 20, lines: 45 },
+  },
 }
 
 module.exports = createJestConfig(customJestConfig)
