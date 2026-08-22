@@ -1,256 +1,220 @@
-"""
-Bulk Ingestion Script for Nebula
-Pulls ~10,000 movies from the TMDB API, generates embeddings,
-and upserts them into Pinecone in batches of 100.
-"""
+"""Canonical resumable TMDB -> SentenceTransformer -> Pinecone ingestion command."""
 
-import os
+import argparse
+import json
 import time
+from pathlib import Path
+
 import requests
 from dotenv import load_dotenv
-from sentence_transformers import SentenceTransformer
 from pinecone import Pinecone, ServerlessSpec
-from tqdm import tqdm
+from sentence_transformers import SentenceTransformer
 
-# ─── Config ───
-load_dotenv()
-PC_KEY = os.getenv("PINECONE_API_KEY")
-TMDB_KEY = os.getenv("TMDB_API_KEY")
-INDEX_NAME = "nebula-index"
-MODEL_NAME = "all-MiniLM-L6-v2"
-TARGET_COUNT = 10000
-EMBED_BATCH_SIZE = 256
-UPSERT_BATCH_SIZE = 100
-MAX_RETRIES = 3
-
-# Genre ID → Name mapping (TMDB standard)
-GENRE_MAP = {
-    28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy",
-    80: "Crime", 99: "Documentary", 18: "Drama", 10751: "Family",
-    14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music",
-    9648: "Mystery", 10749: "Romance", 878: "Science Fiction",
-    10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western"
-}
+from scripts.ingestion import (
+    Checkpoint,
+    IngestionConfig,
+    QualityReport,
+    deduplicate,
+    embed_batches,
+    load_checkpoint,
+    normalize_records,
+    pending_movies,
+    save_checkpoint,
+    upsert_batches,
+    write_failures,
+    write_report,
+)
 
 
-def fetch_from_tmdb(target_count):
-    """Fetch movies from multiple TMDB API endpoints to maximize variety."""
-    if not TMDB_KEY:
-        print("  ERROR: No TMDB_API_KEY found in .env")
+ENDPOINTS = ("popular", "top_rated", "now_playing", "upcoming")
+
+
+def fetch_page(session, api_key: str, endpoint: str, page: int) -> list[dict]:
+    response = session.get(
+        f"https://api.themoviedb.org/3/movie/{endpoint}",
+        params={"api_key": api_key, "language": "en-US", "page": page},
+        timeout=10,
+    )
+    if response.status_code == 422:
         return []
+    if response.status_code == 429:
+        raise ConnectionError("tmdb_rate_limited")
+    response.raise_for_status()
+    return response.json().get("results", [])
 
-    seen_ids = set()
-    movies = []
 
-    # Multiple endpoints × many pages for variety and volume
-    endpoints = [
-        ("popular", 500),
-        ("top_rated", 500),
-        ("now_playing", 100),
-        ("upcoming", 100),
-    ]
-
-    print(f"  Target: {target_count} unique movies from TMDB API\n")
-
-    for endpoint, max_pages in endpoints:
-        if len(movies) >= target_count:
-            break
-
-        pages_needed = min(max_pages, (target_count - len(movies)) // 20 + 5)
-        desc = f"  /{endpoint}"
-
-        for page in tqdm(range(1, pages_needed + 1), desc=desc, unit="pg"):
-            if len(movies) >= target_count:
-                break
-
-            url = f"https://api.themoviedb.org/3/movie/{endpoint}"
-            params = {"api_key": TMDB_KEY, "language": "en-US", "page": page}
-            data = {"results": []}
-
-            for attempt in range(1, MAX_RETRIES + 1):
-                try:
-                    resp = requests.get(url, params=params, timeout=10)
-                    if resp.status_code == 429:
-                        wait = int(resp.headers.get("Retry-After", 3))
-                        time.sleep(wait)
-                        continue
-                    if resp.status_code == 422:
-                        # TMDB returns 422 when page number is too high
-                        break
-                    resp.raise_for_status()
-                    data = resp.json()
-                    break
-                except Exception as e:
-                    if attempt == MAX_RETRIES:
-                        tqdm.write(f"    Failed page {page} of /{endpoint}: {e}")
-                    else:
-                        time.sleep(1)
-
-            for movie in data.get("results", []):
-                mid = str(movie["id"])
-                if mid in seen_ids:
-                    continue
-                seen_ids.add(mid)
-
-                overview = (movie.get("overview") or "").strip()
-                title = (movie.get("title") or "").strip()
-                if not overview or len(overview) < 20 or not title:
-                    continue
-
-                genre_ids = movie.get("genre_ids", [])
-                genre_names = [GENRE_MAP.get(gid) for gid in genre_ids]
-                genre_str = ", ".join(g for g in genre_names if g) or "Unknown"
-
-                # Extract numeric year
-                rel_date = movie.get("release_date", "Unknown") or "Unknown"
-                rel_year = 0
-                if rel_date != "Unknown":
+def fetch_catalog(
+    config: IngestionConfig, checkpoint: Checkpoint, on_checkpoint=None
+) -> list[dict]:
+    records = []
+    with requests.Session() as session:
+        for endpoint in ENDPOINTS:
+            for page in range(1, config.max_pages + 1):
+                if len(records) >= config.target_count:
+                    return records[: config.target_count]
+                batch = None
+                for attempt in range(config.max_retries):
                     try:
-                        rel_year = int(rel_date.split("-")[0])
-                    except:
-                        pass
-
-                movies.append({
-                    "id": mid,
-                    "title": title,
-                    "poster_path": movie.get("poster_path", "") or "",
-                    "overview": overview,
-                    "rating": float(movie.get("vote_average", 0) or 0),
-                    "genres": genre_str,
-                    "release_date": rel_date,
-                    "year": rel_year,
-                    "original_language": movie.get("original_language", "en") or "en",
-                    "popularity": float(movie.get("popularity", 0) or 0),
-                })
-
-            # Respect TMDB rate limit (~40 req/10s)
-            time.sleep(0.25)
-
-    print(f"\n  Collected {len(movies)} unique movies")
-    return movies
+                        batch = fetch_page(session, config.tmdb_api_key, endpoint, page)
+                        break
+                    except Exception:
+                        if attempt + 1 >= config.max_retries:
+                            raise
+                        time.sleep(config.retry_base_seconds * (2**attempt))
+                if not batch:
+                    break
+                records.extend(batch)
+                checkpoint.source_stage = endpoint
+                checkpoint.last_completed_page = page
+                checkpoint.records_fetched = len(records)
+                if on_checkpoint:
+                    on_checkpoint(checkpoint)
+                time.sleep(0.25)
+    return records[: config.target_count]
 
 
-def batch_embed(model, movies, batch_size=EMBED_BATCH_SIZE):
-    """Generate embeddings in batches with retry logic."""
-    all_embeddings = [None] * len(movies)
-
-    for start in tqdm(range(0, len(movies), batch_size), desc="Embedding", unit="batch"):
-        end = min(start + batch_size, len(movies))
-        batch_movies = movies[start:end]
-        texts = [f"{m['title']} ({m['genres']}): {m['overview']}" for m in batch_movies]
-
-        for attempt in range(1, MAX_RETRIES + 1):
-            try:
-                embeddings = model.encode(texts, show_progress_bar=False)
-                for i, emb in enumerate(embeddings):
-                    all_embeddings[start + i] = emb.tolist()
-                break
-            except Exception as e:
-                tqdm.write(f"  Embed error batch {start//batch_size+1}, attempt {attempt}: {e}")
-                if attempt == MAX_RETRIES:
-                    for i in range(len(batch_movies)):
-                        all_embeddings[start + i] = None
-                else:
-                    time.sleep(2 ** attempt)
-
-    return all_embeddings
-
-
-def upsert_to_pinecone(index, movies, embeddings, batch_size=UPSERT_BATCH_SIZE):
-    """Upsert vectors to Pinecone in batches with retry logic."""
-    vectors = []
-    skipped = 0
-
-    for movie, embedding in zip(movies, embeddings):
-        if embedding is None:
-            skipped += 1
-            continue
-        vectors.append({
-            "id": movie["id"],
-            "values": embedding,
-            "metadata": {
-                "title": movie["title"],
-                "poster_path": movie["poster_path"],
-                "overview": movie["overview"][:1000],
-                "rating": movie["rating"],
-                "genres": movie["genres"],
-                "release_date": movie["release_date"],
-                "year": movie["year"],
-                "original_language": movie["original_language"],
-                "popularity": movie["popularity"],
-            }
-        })
-
-    if skipped:
-        print(f"  Skipped {skipped} movies with failed embeddings")
-
-    print(f"Upserting {len(vectors)} vectors to Pinecone...")
-    success = 0
-
-    for start in tqdm(range(0, len(vectors), batch_size), desc="Upserting", unit="batch"):
-        batch = vectors[start:start + batch_size]
-        for attempt in range(1, MAX_RETRIES + 1):
-            try:
-                index.upsert(vectors=batch)
-                success += len(batch)
-                break
-            except Exception as e:
-                tqdm.write(f"  Upsert error batch {start//batch_size+1}, attempt {attempt}: {e}")
-                if attempt < MAX_RETRIES:
-                    time.sleep(2 ** attempt)
-                else:
-                    tqdm.write(f"  DROPPED {len(batch)} vectors")
-
-    print(f"  Successfully upserted {success}/{len(vectors)} vectors")
-    return success
-
-
-def main():
-    print("=" * 60)
-    print("  Nebula Bulk Ingestion (TMDB API)")
-    print("=" * 60)
-
-    # 1. Fetch movies
-    print(f"\n[1/4] Fetching movies from TMDB...")
-    movies = fetch_from_tmdb(TARGET_COUNT)
-    if not movies:
-        print("ERROR: No movies fetched. Check your TMDB_API_KEY.")
-        return
-    print(f"  Using {len(movies)} movies for ingestion")
-
-    # 2. Load model
-    print(f"\n[2/4] Loading SentenceTransformer: {MODEL_NAME}...")
-    model = SentenceTransformer(MODEL_NAME)
-
-    # 3. Connect to Pinecone
-    print("\n[3/4] Connecting to Pinecone...")
-    pc = Pinecone(api_key=PC_KEY)
-    existing = [i.name for i in pc.list_indexes()]
-    if INDEX_NAME not in existing:
-        print(f"  Creating index: {INDEX_NAME}...")
-        pc.create_index(
-            name=INDEX_NAME,
-            dimension=384,
+def index_for(config: IngestionConfig):
+    client = Pinecone(api_key=config.pinecone_api_key)
+    names = [item.name for item in client.list_indexes()]
+    if config.version.index_name not in names:
+        client.create_index(
+            name=config.version.index_name,
+            dimension=config.version.embedding_dimension,
             metric="cosine",
-            spec=ServerlessSpec(cloud="aws", region="us-east-1")
+            spec=ServerlessSpec(
+                cloud=config.pinecone_cloud,
+                region=config.pinecone_region,
+            ),
         )
-        time.sleep(10)
-    index = pc.Index(INDEX_NAME)
+    return client.Index(config.version.index_name)
 
-    # 4. Embed + Upsert
-    print(f"\n[4/4] Embedding & upserting {len(movies)} movies...")
-    embeddings = batch_embed(model, movies)
-    success = upsert_to_pinecone(index, movies, embeddings)
 
-    # Summary
-    time.sleep(5)
+def namespace_count(stats, namespace: str) -> int:
+    namespaces = getattr(stats, "namespaces", None) or stats.get("namespaces", {})
+    value = namespaces.get(namespace, {})
+    return int(getattr(value, "vector_count", None) or value.get("vector_count", 0))
+
+
+def validate_catalog(index, config: IngestionConfig) -> dict:
     stats = index.describe_index_stats()
-    print(f"\n{'=' * 60}")
-    print(f"  Ingestion Complete!")
-    print(f"  Vectors upserted this run: {success}")
-    print(f"  Total vectors in index:    {stats.get('total_vector_count', 'N/A')}")
-    print(f"{'=' * 60}")
+    dimension = int(getattr(stats, "dimension", None) or stats.get("dimension", 0))
+    count = namespace_count(stats, config.version.catalog_version)
+    if dimension != config.version.embedding_dimension:
+        raise RuntimeError(
+            "Pinecone index dimension does not match EMBEDDING_DIMENSION"
+        )
+    if count <= 0:
+        raise RuntimeError("Catalog namespace contains no vectors")
+    return {
+        "namespace": config.version.catalog_version,
+        "vector_count": count,
+        "dimension": dimension,
+    }
+
+
+def run(args) -> QualityReport:
+    started = time.perf_counter()
+    load_dotenv()
+    config = IngestionConfig.from_env()
+    config.validate()
+    checkpoint_path = Path(args.checkpoint)
+    checkpoint = (
+        load_checkpoint(checkpoint_path, config.version)
+        if checkpoint_path.exists() and not args.fresh
+        else Checkpoint(version=config.version)
+    )
+    index = index_for(config)
+    if args.validate_only:
+        print(json.dumps(validate_catalog(index, config), indent=2))
+        return QualityReport(version=config.version)
+
+    raw = fetch_catalog(
+        config, checkpoint, lambda state: save_checkpoint(checkpoint_path, state)
+    )
+    normalized, failures = normalize_records(raw, config.version)
+    movies, duplicate_count = deduplicate(normalized)
+    completed = set(checkpoint.completed_ids)
+    pending = pending_movies(movies, checkpoint)
+    retries = 0
+
+    def retried() -> None:
+        nonlocal retries
+        retries += 1
+
+    model = SentenceTransformer(config.version.embedding_model)
+    embedded, embed_failures = embed_batches(
+        model,
+        pending,
+        batch_size=config.embed_batch_size,
+        max_retries=config.max_retries,
+        base_delay=config.retry_base_seconds,
+        on_retry=retried,
+    )
+    failures.extend(embed_failures)
+    checkpoint.records_embedded = len(completed) + len(embedded)
+    checkpoint.source_stage = "embed"
+    save_checkpoint(checkpoint_path, checkpoint)
+
+    def completed_batch(ids: list[str]) -> None:
+        checkpoint.completed_ids.extend(
+            movie_id for movie_id in ids if movie_id not in completed
+        )
+        completed.update(ids)
+        checkpoint.records_upserted = len(checkpoint.completed_ids)
+        checkpoint.source_stage = "upsert"
+        save_checkpoint(checkpoint_path, checkpoint)
+
+    upserted, upsert_failures = upsert_batches(
+        index,
+        embedded,
+        namespace=config.version.catalog_version,
+        batch_size=config.upsert_batch_size,
+        max_retries=config.max_retries,
+        base_delay=config.retry_base_seconds,
+        on_retry=retried,
+        on_batch=completed_batch,
+    )
+    failures.extend(upsert_failures)
+    checkpoint.failed_ids = sorted(
+        {item.movie_id for item in failures if item.movie_id}
+    )
+    checkpoint.source_stage = "complete"
+    save_checkpoint(checkpoint_path, checkpoint)
+
+    report = QualityReport(
+        version=config.version,
+        fetched=len(raw),
+        accepted=len(movies),
+        rejected=len([item for item in failures if item.stage == "validate"]),
+        duplicates=duplicate_count,
+        embedded=len(embedded),
+        upserted=upserted,
+        failed=len(failures),
+        retry_count=retries,
+        duration_seconds=round(time.perf_counter() - started, 3),
+    )
+    write_failures(Path(args.failures), failures)
+    write_report(Path(args.report), report)
+    validation = validate_catalog(index, config)
+    print(
+        json.dumps(
+            {"quality_report": report.to_dict(), "validation": validation}, indent=2
+        )
+    )
+    return report
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", default="artifacts/ingestion-checkpoint.json")
+    parser.add_argument("--failures", default="artifacts/ingestion-failures.json")
+    parser.add_argument("--report", default="artifacts/ingestion-report.json")
+    parser.add_argument(
+        "--fresh", action="store_true", help="Ignore an existing checkpoint"
+    )
+    parser.add_argument("--validate-only", action="store_true")
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    main()
+    run(parse_args())
