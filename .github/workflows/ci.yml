@@ -50,12 +50,12 @@ jobs:
           python -m compileall -q backend scripts
       - name: Apply migrations
         run: alembic upgrade head
+      - name: Verify migration model parity
+        run: alembic check
       - name: Test with coverage
         env:
           DATABASE_URL: ""
         run: pytest --cov --cov-report=term-missing --cov-report=xml -q
-      - name: Verify migration model parity
-        run: alembic check
 
   frontend:
     runs-on: ubuntu-latest
