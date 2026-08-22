@@ -78,7 +78,9 @@ async def semantic_rate_limiter(
     cache: Annotated[CacheRepository | None, Depends(get_cache_repository)],
 ) -> None:
     settings = request.app.state.settings
-    scope = "semantic-browse" if request.url.path == "/api/search" else "semantic-engine"
+    scope = (
+        "semantic-browse" if request.url.path == "/api/search" else "semantic-engine"
+    )
     await enforce_rate_limit(
         request,
         cache,

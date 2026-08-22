@@ -153,7 +153,9 @@ async def test_semantic_dependency_uses_configured_policy_and_client_ip():
     await semantic_rate_limiter(request, cache)
     with pytest.raises(HTTPException):
         await semantic_rate_limiter(request, cache)
-    assert CacheRepository.rate_limit_key("semantic-engine", "192.0.2.7") in cache.counts
+    assert (
+        CacheRepository.rate_limit_key("semantic-engine", "192.0.2.7") in cache.counts
+    )
 
 
 @pytest.mark.asyncio
