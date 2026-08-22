@@ -1,4 +1,23 @@
 services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-test:
+    image: redis:7-alpine
+    profiles: ["test"]
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   postgres:
     image: postgres:17-alpine
     environment:
@@ -34,8 +53,8 @@ services:
 
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: backend/Dockerfile
     volumes:
       - ./backend:/app/backend
     ports:
@@ -45,9 +64,23 @@ services:
       - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-nebula-index}
       - EMBEDDING_MODEL_NAME=${EMBEDDING_MODEL_NAME:-all-MiniLM-L6-v2}
       - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-384}
-      - REDIS_URL=${REDIS_URL:-}
-      - RATE_LIMIT_REQUESTS=${RATE_LIMIT_REQUESTS:-20}
-      - RATE_LIMIT_WINDOW=${RATE_LIMIT_WINDOW:-60}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - CACHE_SCHEMA_VERSION=${CACHE_SCHEMA_VERSION:-v1}
+      - CATALOG_VERSION=${CATALOG_VERSION:-v1}
+      - SEARCH_ALGORITHM_VERSION=${SEARCH_ALGORITHM_VERSION:-v1}
+      - SEARCH_CACHE_TTL=${SEARCH_CACHE_TTL:-900}
+      - SIMILAR_CACHE_TTL=${SIMILAR_CACHE_TTL:-3600}
+      - CATALOG_CACHE_TTL=${CATALOG_CACHE_TTL:-21600}
+      - SEMANTIC_RATE_LIMIT=${SEMANTIC_RATE_LIMIT:-30}
+      - SEMANTIC_RATE_LIMIT_WINDOW=${SEMANTIC_RATE_LIMIT_WINDOW:-60}
+      - AUTH_LOGIN_RATE_LIMIT=${AUTH_LOGIN_RATE_LIMIT:-10}
+      - AUTH_LOGIN_RATE_LIMIT_WINDOW=${AUTH_LOGIN_RATE_LIMIT_WINDOW:-300}
+      - AUTH_REGISTER_RATE_LIMIT=${AUTH_REGISTER_RATE_LIMIT:-5}
+      - AUTH_REGISTER_RATE_LIMIT_WINDOW=${AUTH_REGISTER_RATE_LIMIT_WINDOW:-3600}
+      - AUTH_REFRESH_RATE_LIMIT=${AUTH_REFRESH_RATE_LIMIT:-30}
+      - AUTH_REFRESH_RATE_LIMIT_WINDOW=${AUTH_REFRESH_RATE_LIMIT_WINDOW:-60}
+      - SOCIAL_MUTATION_RATE_LIMIT=${SOCIAL_MUTATION_RATE_LIMIT:-30}
+      - SOCIAL_MUTATION_RATE_LIMIT_WINDOW=${SOCIAL_MUTATION_RATE_LIMIT_WINDOW:-60}
       - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://nebula:nebula_dev@postgres:5432/nebula}
       - DATABASE_POOL_SIZE=${DATABASE_POOL_SIZE:-5}
@@ -68,13 +101,13 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')"]
       interval: 10s
       timeout: 5s
       retries: 3
 
   frontend:
-    image: node:18-alpine
+    image: node:20-alpine
     working_dir: /app
     volumes:
       - ./frontend:/app
