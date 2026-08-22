@@ -51,6 +51,8 @@ jobs:
       - name: Apply migrations
         run: alembic upgrade head
       - name: Test with coverage
+        env:
+          DATABASE_URL: ""
         run: pytest --cov --cov-report=term-missing --cov-report=xml -q
       - name: Verify migration model parity
         run: alembic check
