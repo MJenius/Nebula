@@ -1,91 +1,80 @@
-"""
-backend/database.py
--------------------
-Async database engine (PostgreSQL via asyncpg) and Redis connection pool.
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-Usage in FastAPI endpoints:
-    from backend.database import get_db, get_redis
-
-    @app.get("/example")
-    async def example(db: AsyncSession = Depends(get_db)):
-        ...
-"""
-
-import os
-from typing import AsyncGenerator
-
-from dotenv import load_dotenv
+from fastapi import HTTPException, Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
-from sqlalchemy.orm import DeclarativeBase
 
-import redis.asyncio as aioredis
-
-# ---------------------------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------------------------
-load_dotenv()
-
-DATABASE_URL: str = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://nebula:nebula_secret@localhost:5432/nebula_db",
-)
-
-REDIS_URL: str = os.getenv(
-    "REDIS_URL",
-    "redis://localhost:6379/0",
-)
-
-# ---------------------------------------------------------------------------
-# SQLAlchemy Async Engine & Session
-# ---------------------------------------------------------------------------
-engine = create_async_engine(
-    DATABASE_URL,
-    echo=False,
-    pool_size=10,
-    max_overflow=20,
-    pool_pre_ping=True,
-)
-
-async_session = async_sessionmaker(
-    bind=engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-)
+from backend.config import Settings
 
 
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency that yields an async database session."""
-    async with async_session() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+class Database:
+    """Application-owned async engine and session factory."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        pool_size: int,
+        max_overflow: int,
+        pool_timeout: int,
+        pool_recycle: int,
+    ) -> None:
+        self.engine: AsyncEngine = create_async_engine(
+            url,
+            pool_pre_ping=True,
+            pool_size=pool_size,
+            max_overflow=max_overflow,
+            pool_timeout=pool_timeout,
+            pool_recycle=pool_recycle,
+        )
+        self.session_factory = async_sessionmaker(
+            self.engine,
+            expire_on_commit=False,
+            autoflush=False,
+        )
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[AsyncSession]:
+        """Yield one session; callers own commit boundaries."""
+
+        async with self.session_factory() as session:
+            try:
+                yield session
+            except Exception:
+                await session.rollback()
+                raise
+
+    async def ping(self) -> bool:
+        async with self.engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        return True
+
+    async def close(self) -> None:
+        await self.engine.dispose()
 
 
-# ---------------------------------------------------------------------------
-# Declarative Base (shared by all models)
-# ---------------------------------------------------------------------------
-class Base(DeclarativeBase):
-    """Base class for all SQLAlchemy ORM models."""
-    pass
+def create_database(settings: Settings) -> Database | None:
+    if not settings.database_url:
+        return None
+    return Database(
+        settings.database_url,
+        pool_size=settings.database_pool_size,
+        max_overflow=settings.database_max_overflow,
+        pool_timeout=settings.database_pool_timeout,
+        pool_recycle=settings.database_pool_recycle,
+    )
 
 
-# ---------------------------------------------------------------------------
-# Redis Connection Pool
-# ---------------------------------------------------------------------------
-redis_pool = aioredis.ConnectionPool.from_url(
-    REDIS_URL,
-    max_connections=20,
-    decode_responses=True,
-)
+async def get_db_session(request: Request) -> AsyncIterator[AsyncSession]:
+    database: Database | None = request.app.state.database
+    if database is None:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
 
-
-def get_redis() -> aioredis.Redis:
-    """Return a Redis client backed by the shared connection pool."""
-    return aioredis.Redis(connection_pool=redis_pool)
+    async with database.session() as session:
+        yield session

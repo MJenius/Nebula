@@ -1,9 +1,9 @@
-﻿# Nebula
+# Nebula
 
 ### **The Semantic Cinema Engine.**
 > "Describe the vibe. Discover the film."
 
-Nebula is a full-stack movie discovery platform that moves beyond keyword matching. It uses **384-dimensional SentenceTransformer embeddings** and **Pinecone vector search** to understand themes, moods, and narrative similarity across a catalog of 10,000+ TMDB movies.
+Nebula is a full-stack movie discovery platform that moves beyond keyword matching. It uses **384-dimensional SentenceTransformer embeddings** and **Pinecone vector search** to understand themes, moods, and narrative similarity across a versioned TMDB catalog.
 
 ---
 
@@ -38,7 +38,7 @@ A **Connected Papers-style** 2D constellation graph for nonlinear movie discover
 A responsive catalog for structured and natural-language discovery.
 
 - **Semantic Search**: Search by title, mood, theme, or narrative description.
-- **Advanced Filters**: Filter by genre, decade, rating, release year, and runtime; sort by popularity, rating, or date.
+- **Advanced Filters**: Filter by genre, decade, rating, and release year; sort loaded results by popularity, rating, or date.
 - **High-Volume Rendering**: Infinite loading, query caching, and virtualized grids keep large result sets responsive.
 - **Interactive Posters**: 3D tilt, glare, ratings, watchlist actions, and direct graph navigation.
 - **Command Palette**: Quickly search the catalog and launch a selected movie into the discovery engine.
@@ -47,14 +47,15 @@ A responsive catalog for structured and natural-language discovery.
 
 - **Secure Authentication**: Backend-owned registration and login with Argon2id password hashing, short-lived JWT access tokens, and rotating HttpOnly refresh cookies.
 - **Session Security**: Refresh-token family tracking, reuse detection, logout, and logout-all support.
-- **Profiles and Activity**: Persist profiles, watchlists, diary entries, ratings, reviews, rewatches, and tags in PostgreSQL.
+- **Profiles and Activity**: Persist profiles, watchlists, diary entries, ratings, reviews, and rewatches in PostgreSQL.
 - **Guest Migration**: Merge guest watchlists after login and explicitly import guest diary history.
 - **Social Features**: Search users, follow profiles, manage friend requests, browse public diaries, and receive persisted notifications.
 
 ### 4. Search Infrastructure
 
 - **Redis Caching**: Versioned caches cover browse, semantic search, catalog, and similar-movie queries with configurable TTLs and graceful degradation.
-- **Rate Limiting**: Redis-backed IP limits protect active semantic search and engine routes.
+- **Operational Readiness**: Request IDs, safe error envelopes, structured request logs, Prometheus-format metrics, and separate live/ready probes support diagnosis and deployment.
+- **Abuse Protection**: Redis-backed scoped limits protect semantic search, authentication, and social-write routes.
 - **Async Execution**: FastAPI offloads embedding, Pinecone, and graph computation so blocking workloads do not stall the event loop.
 - **Layered Backend**: API routers delegate to services and repositories; resources are managed through FastAPI lifespan.
 
@@ -104,9 +105,9 @@ See [architecture.md](architecture.md) for the detailed system assessment and th
 
 ### Prerequisites
 
-- **Node.js**: `v20.9.0` or higher
+- **Node.js**: `v20.19.0` or higher
 - **Python**: `3.12` or higher
-- **Docker**: Required for the local PostgreSQL workflow
+- **Docker**: Required for the local PostgreSQL and Redis workflow
 - **Pinecone API key**: Vector search
 - **TMDB API key**: Catalog ingestion
 - **JWT secret**: At least 32 random characters
@@ -137,10 +138,10 @@ docker compose up --build
 
 #### Option B: Manual Development
 
-Start PostgreSQL and apply migrations:
+Start PostgreSQL and Redis, then apply migrations:
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d postgres
+docker compose -f docker-compose.dev.yml up -d postgres redis
 alembic upgrade head
 ```
 
@@ -166,13 +167,13 @@ npm run dev
 
 ### 3. Data Ingestion
 
-The bulk pipeline fetches and deduplicates TMDB movies, generates embeddings in batches of up to 256, and upserts Pinecone vectors in batches of 100.
+The resumable bulk pipeline validates and deduplicates TMDB movies, generates configurable embedding batches, and writes bounded Pinecone batches into a versioned catalog namespace.
 
 ```bash
 python scripts/bulk_ingest.py
 ```
 
-Use `python scripts/check_pinecone.py` to inspect index statistics.
+Use `python scripts/check_pinecone.py` for a credentialed live smoke check. See [`docs/ingestion.md`](docs/ingestion.md) for checkpoint resume, candidate activation, and rollback.
 
 ---
 
@@ -180,9 +181,9 @@ Use `python scripts/check_pinecone.py` to inspect index statistics.
 
 ```bash
 pytest
-ruff check backend
-black --check backend
-python -m compileall backend
+ruff check backend scripts
+black --check backend scripts
+python -m compileall backend scripts
 alembic check
 
 cd frontend
@@ -232,10 +233,16 @@ Nebula/
 - [Database](docs/database.md)
 - [Profiles, watchlists, and diary](docs/application-data-api.md)
 - [Social relationships and notifications](docs/social-api.md)
+- [Caching, rate limiting, and Redis failure behavior](docs/caching-and-rate-limiting.md)
+- [Testing and coverage](docs/testing.md)
+- [Interview and knowledge guide](docs/interview-guide.md)
+- [Beginner-friendly interview preparation guide](docs/interview2.md)
+- [Operations and deployment](docs/operations.md)
+- [Ingestion, catalog activation, and rollback](docs/ingestion.md)
 - [Interactive OpenAPI documentation](http://localhost:8000/docs) while the backend is running
 
 ---
 
 ## License
 
-MIT License. Created by Rajeev K, Mevin Jose.
+MIT License. Created by Rajeev K.

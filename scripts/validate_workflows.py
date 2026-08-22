@@ -8,55 +8,42 @@ import yaml
 from pathlib import Path
 
 
-def _check_required_fields(workflow):
-    """Check for required fields in workflow."""
-    # YAML 1.1 parsers often convert 'on' to True
-    has_on = 'on' in workflow or True in workflow
-
-    if not has_on:
-        print("  ❌ Missing 'on' field")
-        return False
-
-    if 'name' not in workflow:
-        print("  ❌ Missing 'name' field")
-        return False
-
-    if 'jobs' not in workflow:
-        print("  ❌ Missing 'jobs' field")
-        return False
-
-    return True
-
-
-def _check_jobs_structure(workflow):
-    """Check the structure of jobs in the workflow."""
-    for job_name, job_config in workflow['jobs'].items():
-        if 'runs-on' not in job_config:
-            print(f"  ❌ Job '{job_name}' missing 'runs-on'")
-            return False
-
-        if 'steps' not in job_config:
-            print(f"  ⚠️  Job '{job_name}' has no steps")
-    return True
-
-
 def validate_workflow_file(filepath):
     """Validate a single workflow file"""
     print(f"\n🔍 Validating: {filepath.name}")
 
     try:
-        with open(filepath, 'r', encoding='utf-8') as f:
+        with open(filepath, "r", encoding="utf-8") as f:
             workflow = yaml.safe_load(f)
 
         if not isinstance(workflow, dict):
             print("  ❌ Invalid workflow format (not a dictionary)")
             return False
 
-        if not _check_required_fields(workflow):
+        # Check required fields
+        # YAML 1.1 parsers often convert 'on' to True
+        has_on = "on" in workflow or True in workflow
+
+        if not has_on:
+            print("  ❌ Missing 'on' field")
             return False
 
-        if not _check_jobs_structure(workflow):
+        if "name" not in workflow:
+            print("  ❌ Missing 'name' field")
             return False
+
+        if "jobs" not in workflow:
+            print("  ❌ Missing 'jobs' field")
+            return False
+
+        # Check jobs structure
+        for job_name, job_config in workflow["jobs"].items():
+            if "runs-on" not in job_config:
+                print(f"  ❌ Job '{job_name}' missing 'runs-on'")
+                return False
+
+            if "steps" not in job_config:
+                print(f"  ⚠️  Job '{job_name}' has no steps")
 
         print("  ✅ Valid workflow")
         return True
@@ -73,15 +60,15 @@ def check_env_file():
     """Check if .env file has required variables"""
     print("\n🔍 Checking .env file")
 
-    if not os.path.exists('.env'):
+    if not os.path.exists(".env"):
         print("  ⚠️  No .env file found (this is OK for CI/CD)")
         return True
 
     try:
-        with open('.env', 'r', encoding='utf-8') as f:
+        with open(".env", "r", encoding="utf-8") as f:
             content = f.read()
 
-        required_vars = ['PINECONE_API_KEY', 'TMDB_API_KEY']
+        required_vars = ["PINECONE_API_KEY", "TMDB_API_KEY"]
         missing = []
 
         for var in required_vars:
@@ -106,13 +93,15 @@ def main():
     print("=" * 50)
 
     # Find all workflow files
-    workflows_dir = Path('.github/workflows')
+    workflows_dir = Path(".github/workflows")
 
     if not workflows_dir.exists():
         print(f"\n❌ Workflows directory not found: {workflows_dir}")
         return 1
 
-    workflow_files = list(workflows_dir.glob('*.yml')) + list(workflows_dir.glob('*.yaml'))
+    workflow_files = list(workflows_dir.glob("*.yml")) + list(
+        workflows_dir.glob("*.yaml")
+    )
 
     if not workflow_files:
         print(f"\n❌ No workflow files found in {workflows_dir}")
@@ -150,5 +139,5 @@ def main():
         return 1
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     exit(main())

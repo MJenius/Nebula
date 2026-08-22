@@ -1,244 +1,160 @@
 'use client';
-import { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+
+import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { X, UserCheck, UserPlus, Users } from 'lucide-react';
+import { diaryItemToLog, socialApi, usersApi } from '@/lib/api';
+import { userMessage } from '@/lib/api/client';
 import { useAppStore } from '@/store/useAppStore';
-import { supabase } from '@/lib/supabase';
-import { X, UserPlus, UserCheck, MessageSquare, Star, Calendar, Bookmark, Heart, Users } from 'lucide-react';
 import StarRating from './StarRating';
 
-export default function UserProfilePanel({ userId, isOpen, onClose, onMovieClick }) {
-    const currentUser = useAppStore(state => state.user);
-    const [profile, setProfile] = useState(null);
-    const [logs, setLogs] = useState([]);
-    const [stats, setStats] = useState({ logs: 0, avg: 0, follows: 0, followers: 0 });
-    const [loading, setLoading] = useState(true);
-    const [isFollowing, setIsFollowing] = useState(false);
-    const [friendStatus, setFriendStatus] = useState(null); // 'pending', 'accepted', null
+export default function UserProfilePanel({ selectedUser, isOpen, onClose, onMovieClick }) {
+  const currentUser = useAppStore((state) => state.user);
+  const [profile, setProfile] = useState(null);
+  const [logs, setLogs] = useState([]);
+  const [relationship, setRelationship] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [mutating, setMutating] = useState(false);
+  const [error, setError] = useState(null);
+  const isSelf = currentUser?.id === selectedUser?.id;
 
-    useEffect(() => {
-        if (userId && isOpen) {
-            fetchProfileData();
-        }
-    }, [userId, isOpen, fetchProfileData]);
+  const load = useCallback(async () => {
+    if (!selectedUser?.username) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const [profileData, diaryData, relationshipData] = await Promise.all([
+        usersApi.profile(selectedUser.username),
+        usersApi.diary(selectedUser.username),
+        currentUser && !isSelf ? socialApi.relationship(selectedUser.id) : null,
+      ]);
+      setProfile(profileData);
+      setLogs(diaryData.items);
+      setRelationship(relationshipData);
+    } catch (err) {
+      setError(userMessage(err, 'Unable to load this profile.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [currentUser, isSelf, selectedUser?.id, selectedUser?.username]);
 
-    const fetchProfileData = useCallback(async () => {
-        setLoading(true);
-        try {
-            // 1. Fetch Basic Profile
-            const { data: profileData } = await supabase
-                .from('profiles')
-                .select('*')
-                .eq('id', userId)
-                .maybeSingle();
-            
-            if (profileData) {
-                setProfile(profileData);
-            } else {
-                // Try fetching username from user metadata if profiles table hasn't synced yet
-                setProfile({ 
-                    id: userId, 
-                    username: currentUser?.user_metadata?.username || currentUser?.email?.split('@')[0] || 'Explorer',
-                    created_at: new Date().toISOString()
-                });
-            }
+  useEffect(() => {
+    if (isOpen) load();
+  }, [isOpen, load]);
 
-            // 2. Fetch Logs
-            const { data: logsData } = await supabase
-                .from('diary_entries')
-                .select('*')
-                .eq('user_id', userId)
-                .order('watched_at', { ascending: false })
-                .limit(20);
-            setLogs(logsData || []);
+  const mutate = async (action) => {
+    setMutating(true);
+    setError(null);
+    try {
+      await action();
+      await load();
+    } catch (err) {
+      setError(userMessage(err, 'Unable to update this relationship.'));
+    } finally {
+      setMutating(false);
+    }
+  };
 
-            // 3. Fetch Follows/Following Count
-            const { count: followers } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', userId);
-            const { count: following } = await supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', userId);
-            
-            // 4. Calculate Stats
-            const totalRating = logsData?.reduce((acc, curr) => acc + (curr.rating || 0), 0) || 0;
-            setStats({
-                logs: logsData?.length || 0,
-                avg: logsData?.length ? (totalRating / logsData.length).toFixed(1) : '0.0',
-                followers: followers || 0,
-                following: following || 0
-            });
+  const follow = () => mutate(() => relationship?.is_following
+    ? socialApi.unfollow(selectedUser.id)
+    : socialApi.follow(selectedUser.id));
+  const sendRequest = () => mutate(() => socialApi.sendRequest(selectedUser.id));
+  const transition = (action) => mutate(() =>
+    socialApi.transitionRequest(relationship.friend_request_id, action));
 
-            // 5. Check relationship with current user
-            if (currentUser && currentUser.id !== userId) {
-                const { data: followData } = await supabase
-                    .from('follows')
-                    .select('*')
-                    .eq('follower_id', currentUser.id)
-                    .eq('following_id', userId)
-                    .single();
-                setIsFollowing(!!followData);
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <>
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            onClick={onClose}
+            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)', zIndex: 20000 }}
+          />
+          <motion.aside
+            initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
+            style={{ position: 'fixed', top: 0, right: 0, width: '480px', maxWidth: '100vw', height: '100vh', background: '#0a0a0a', borderLeft: '1px solid rgba(249,115,22,0.2)', zIndex: 20001, color: '#fff', overflowY: 'auto' }}
+          >
+            <button aria-label="Close profile" onClick={onClose} style={{ position: 'absolute', top: 24, right: 24, background: '#ffffff0d', border: 0, color: '#94a3b8', padding: 8, borderRadius: '50%', cursor: 'pointer' }}>
+              <X size={20} />
+            </button>
 
-                const { data: friendData } = await supabase
-                    .from('friend_requests')
-                    .select('*')
-                    .or(`sender_id.eq.${currentUser.id},receiver_id.eq.${currentUser.id}`)
-                    .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-                    .maybeSingle();
-                setFriendStatus(friendData?.status || null);
-            }
-        } catch (err) {
-            console.error("Error fetching profile:", err);
-            // Fallback: create a mock profile from userId if DB record is missing
-            if (!profile) {
-                setProfile({ id: userId, username: 'Nebula Explorer', updated_at: new Date().toISOString() });
-            }
-        } finally {
-            setLoading(false);
-        }
-    }, [userId, currentUser, profile]);
+            {loading ? (
+              <div role="status" style={{ padding: 80, textAlign: 'center', color: '#f97316' }}>Loading profile?</div>
+            ) : profile ? (
+              <>
+                <section style={{ padding: '42px 32px 28px', borderBottom: '1px solid #ffffff0d' }}>
+                  <div style={{ width: 72, height: 72, borderRadius: 22, background: 'linear-gradient(135deg,#f97316,#f59e0b)', display: 'grid', placeItems: 'center', color: '#000' }}>
+                    <UserPlus size={34} />
+                  </div>
+                  <h2 style={{ margin: '18px 0 4px', fontSize: '1.8rem' }}>{profile.username}</h2>
+                  <p style={{ color: '#64748b', margin: 0 }}>Member since {new Date(profile.created_at).getFullYear()}</p>
+                  <div style={{ display: 'flex', gap: 28, marginTop: 22 }}>
+                    <Stat value={profile.diary_count} label="Films" />
+                    <Stat value={profile.average_rating?.toFixed(1) || '0.0'} label="Avg rating" />
+                    <Stat value={profile.follower_count} label="Followers" />
+                    <Stat value={profile.following_count} label="Following" />
+                  </div>
 
-    const handleFollow = async () => {
-        if (!currentUser) return;
-        if (isFollowing) {
-            await supabase.from('follows').delete().eq('follower_id', currentUser.id).eq('following_id', userId);
-            setIsFollowing(false);
-        } else {
-            await supabase.from('follows').insert({ follower_id: currentUser.id, following_id: userId });
-            setIsFollowing(true);
-        }
-    };
+                  {currentUser && !isSelf && relationship && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 24 }}>
+                      <ActionButton onClick={follow} disabled={mutating} primary={!relationship.is_following}>
+                        {relationship.is_following ? <UserCheck size={17} /> : <UserPlus size={17} />}
+                        {relationship.is_following ? 'Following' : 'Follow'}
+                      </ActionButton>
+                      {!relationship.status || ['rejected', 'cancelled'].includes(relationship.status) ? (
+                        <ActionButton onClick={sendRequest} disabled={mutating}><Users size={17} /> Add Friend</ActionButton>
+                      ) : relationship.status === 'accepted' ? (
+                        <ActionButton disabled><Users size={17} /> Friends</ActionButton>
+                      ) : relationship.direction === 'outgoing' ? (
+                        <ActionButton onClick={() => transition('cancel')} disabled={mutating}>Cancel Request</ActionButton>
+                      ) : (
+                        <>
+                          <ActionButton onClick={() => transition('accept')} disabled={mutating} primary>Accept</ActionButton>
+                          <ActionButton onClick={() => transition('reject')} disabled={mutating}>Reject</ActionButton>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {error && <p role="alert" style={{ color: '#fca5a5', fontSize: 13 }}>{error}</p>}
+                </section>
 
-    const handleFriendRequest = async () => {
-        if (!currentUser || friendStatus) return;
-        await supabase.from('friend_requests').insert({ sender_id: currentUser.id, receiver_id: userId });
-        setFriendStatus('pending');
-    };
-
-    return (
-        <AnimatePresence>
-            {isOpen && (
-                <>
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        onClick={onClose}
-                        style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)', zIndex: 20000 }}
-                    />
-                    <motion.div
-                        initial={{ x: '100%' }}
-                        animate={{ x: 0 }}
-                        exit={{ x: '100%' }}
-                        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                        style={{
-                            position: 'fixed', top: 0, right: 0, width: '480px', height: '100vh',
-                            background: '#0a0a0a', borderLeft: '1px solid rgba(249,115,22,0.2)',
-                            boxShadow: '-20px 0 60px rgba(0,0,0,0.8)', zIndex: 20001,
-                            display: 'flex', flexDirection: 'column', color: 'white'
-                        }}
-                    >
-                        {loading ? (
-                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                <motion.div animate={{ rotate: 360 }} transition={{ repeat: Infinity, duration: 1 }} style={{ width: '40px', height: '40px', border: '3px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%' }} />
-                            </div>
-                        ) : profile && (
-                            <>
-                                <div style={{ padding: '32px', borderBottom: '1px solid rgba(255,255,255,0.05)', position: 'relative' }}>
-                                    <button onClick={onClose} style={{ position: 'absolute', top: '24px', right: '24px', background: 'rgba(255,255,255,0.05)', border: 'none', color: '#94a3b8', padding: '8px', borderRadius: '50%', cursor: 'pointer' }}>
-                                        <X size={20} />
-                                    </button>
-
-                                    <div style={{ display: 'flex', gap: '24px', alignItems: 'center' }}>
-                                        <div style={{ width: '80px', height: '80px', borderRadius: '24px', background: 'linear-gradient(135deg, #f97316, #f59e0b)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 30px rgba(249,115,22,0.3)' }}>
-                                            <UserPlus size={40} color="#000" />
-                                        </div>
-                                        <div>
-                                            <h2 style={{ fontSize: '1.8rem', fontWeight: 900, background: 'linear-gradient(135deg, #fff, #94a3b8)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', margin: 0 }}>
-                                                {profile.username}
-                                            </h2>
-                                            <p style={{ fontSize: '14px', color: '#64748b', marginTop: '4px' }}>Member since {profile ? (new Date(profile.created_at || profile.updated_at || Date.now()).getFullYear()) : '...'}</p>
-                                        </div>
-                                    </div>
-
-                                    <div style={{ display: 'flex', gap: '32px', marginTop: '24px' }}>
-                                        <div style={{ textAlign: 'center' }}>
-                                            <div style={{ fontSize: '18px', fontWeight: 800, color: '#fff' }}>{stats.logs}</div>
-                                            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '1px', color: '#64748b', marginTop: '4px' }}>Films</div>
-                                        </div>
-                                        <div style={{ textAlign: 'center' }}>
-                                            <div style={{ fontSize: '18px', fontWeight: 800, color: '#fff' }}>{stats.avg}</div>
-                                            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '1px', color: '#64748b', marginTop: '4px' }}>Avg Rating</div>
-                                        </div>
-                                        <div style={{ textAlign: 'center' }}>
-                                            <div style={{ fontSize: '18px', fontWeight: 800, color: '#fff' }}>{stats.followers}</div>
-                                            <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '1px', color: '#64748b', marginTop: '4px' }}>Followers</div>
-                                        </div>
-                                    </div>
-
-                                    {currentUser && currentUser.id !== userId && (
-                                        <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
-                                            <button 
-                                                onClick={handleFollow}
-                                                style={{ flex: 1, padding: '12px', borderRadius: '12px', background: isFollowing ? 'rgba(255,255,255,0.05)' : '#fff', border: isFollowing ? '1px solid rgba(255,255,255,0.1)' : 'none', color: isFollowing ? '#fff' : '#000', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}
-                                            >
-                                                {isFollowing ? <UserCheck size={18} /> : <UserPlus size={18} />}
-                                                {isFollowing ? 'Following' : 'Follow'}
-                                            </button>
-                                            <button 
-                                                onClick={handleFriendRequest}
-                                                disabled={friendStatus}
-                                                style={{ flex: 1, padding: '12px', borderRadius: '12px', background: 'rgba(249,115,22,0.1)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', opacity: friendStatus ? 0.5 : 1 }}
-                                            >
-                                                <Users size={18} />
-                                                {friendStatus === 'pending' ? 'Request Sent' : friendStatus === 'accepted' ? 'Friends' : 'Add Friend'}
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div style={{ flex: 1, overflowY: 'auto', padding: '32px' }} className="hide-scrollbar">
-                                    <h3 style={{ fontSize: '11px', fontWeight: 800, color: '#f97316', textTransform: 'uppercase', letterSpacing: '2px', marginBottom: '20px' }}>Recent Activity</h3>
-                                    
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                                        {logs.map(log => (
-                                            <div key={log.id} style={{ background: 'rgba(255,255,255,0.03)', borderRadius: '16px', padding: '16px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                                                <div style={{ display: 'flex', gap: '16px' }}>
-                                                    <img 
-                                                        src={log.movie_data.poster ? `https://image.tmdb.org/t/p/w92${log.movie_data.poster}` : null} 
-                                                        style={{ width: '40px', height: '60px', objectFit: 'cover', borderRadius: '6px', cursor: 'pointer' }}
-                                                        alt={log.movie_data.title}
-                                                        onClick={() => onMovieClick(log.movie_data)}
-                                                    />
-                                                    <div style={{ flex: 1 }}>
-                                                        <h4 style={{ fontSize: '14px', fontWeight: 700, color: '#fff', margin: 0 }}>{log.movie_data.title}</h4>
-                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px' }}>
-                                                            <StarRating rating={log.rating} size={10} interactive={false} />
-                                                            <span style={{ fontSize: '11px', color: '#64748b' }}>{new Date(log.watched_at).toLocaleDateString()}</span>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                                {log.review_text && (
-                                                    <p style={{ fontSize: '13px', color: '#94a3b8', margin: '12px 0 0', fontStyle: 'italic', lineHeight: 1.5 }}>&quot;{log.review_text}&quot;</p>
-                                                )}
-                                            </div>
-                                        ))}
-                                        {logs.length === 0 && (
-                                            <div style={{ textAlign: 'center', padding: '40px', color: '#64748b', opacity: 0.5 }}>
-                                                <History size={32} style={{ margin: '0 auto 12px' }} />
-                                                <p>No films logged yet.</p>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </>
-                        )}
-                    </motion.div>
-                </>
-            )}
-        </AnimatePresence>
-    );
+                <section style={{ padding: 32 }}>
+                  <h3 style={{ color: '#f97316', fontSize: 11, textTransform: 'uppercase', letterSpacing: 2 }}>Recent Activity</h3>
+                  <div style={{ display: 'grid', gap: 14, marginTop: 18 }}>
+                    {logs.map((log) => {
+                      const movie = diaryItemToLog(log);
+                      return (
+                        <button key={log.id} onClick={() => onMovieClick(movie)} style={{ textAlign: 'left', color: '#fff', background: '#ffffff08', border: '1px solid #ffffff0d', borderRadius: 14, padding: 14, cursor: 'pointer' }}>
+                          <strong>{log.title || `Movie ${log.movie_id}`}</strong>
+                          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 6 }}>
+                            <StarRating rating={log.rating || 0} size={11} interactive={false} />
+                            <span style={{ color: '#64748b', fontSize: 11 }}>{new Date(log.watched_at).toLocaleDateString()}</span>
+                          </div>
+                          {log.review && <p style={{ color: '#94a3b8', fontStyle: 'italic', marginBottom: 0 }}>?{log.review}?</p>}
+                        </button>
+                      );
+                    })}
+                    {!logs.length && <p style={{ color: '#64748b' }}>No films logged yet.</p>}
+                  </div>
+                </section>
+              </>
+            ) : <p role="alert" style={{ padding: 60, color: '#fca5a5' }}>{error || 'Profile not found.'}</p>}
+          </motion.aside>
+        </>
+      )}
+    </AnimatePresence>
+  );
 }
 
-const History = ({ size, style }) => (
-    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={style}>
-        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
-        <path d="M3 3v5h5"/>
-        <path d="M12 7v5l4 2"/>
-    </svg>
-);
+function Stat({ value, label }) {
+  return <div><strong>{value}</strong><div style={{ color: '#64748b', fontSize: 10, textTransform: 'uppercase' }}>{label}</div></div>;
+}
+
+function ActionButton({ children, primary = false, ...props }) {
+  return (
+    <button {...props} style={{ display: 'flex', gap: 7, alignItems: 'center', padding: '10px 14px', borderRadius: 10, border: primary ? 0 : '1px solid #ffffff1a', background: primary ? '#fff' : '#ffffff0d', color: primary ? '#000' : '#fff', fontWeight: 700, cursor: props.disabled ? 'not-allowed' : 'pointer' }}>
+      {children}
+    </button>
+  );
+}

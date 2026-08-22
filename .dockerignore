@@ -64,3 +64,6 @@ docs/
 .pytest_cache/
 .coverage
 htmlcov/
+
+backend/tests/
+coverage.xml

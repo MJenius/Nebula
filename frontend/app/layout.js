@@ -1,5 +1,6 @@
 import './globals.css';
 import QueryProvider from '@/components/QueryProvider';
+import AuthBootstrap from '@/components/AuthBootstrap';
 import GlobalHeader from '@/components/GlobalHeader';
 
 export const metadata = {
@@ -12,8 +13,10 @@ export default function RootLayout({ children }) {
     <html lang="en" suppressHydrationWarning>
       <body suppressHydrationWarning>
         <QueryProvider>
-          <GlobalHeader />
-          {children}
+          <AuthBootstrap>
+            <GlobalHeader />
+            {children}
+          </AuthBootstrap>
         </QueryProvider>
       </body>
     </html>

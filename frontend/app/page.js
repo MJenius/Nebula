@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useAppStore } from '@/store/useAppStore';
-import axios from 'axios';
+import { engineApi } from '@/lib/api';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const Hero = dynamic(() => import('@/components/ui/animated-shader-hero'), { ssr: false });
@@ -119,11 +119,8 @@ export default function Home() {
       setError(null);
 
       try {
-        const res = await axios.post('http://127.0.0.1:8000/engine/search', {
-          query: query
-        });
-
-        const results = res.data.results || [];
+        const data = await engineApi.search(query);
+        const results = data.results || [];
         setEngineResults(results);
 
         if (results.length > 0) {
@@ -133,12 +130,12 @@ export default function Home() {
 
           // Immediately start building the graph for the top result
           try {
-            const similarRes = await axios.get(`http://127.0.0.1:8000/engine/similar/${topResult.id}`);
+            const similar = await engineApi.similar(topResult.id);
             setGraphData({
-              nodes: similarRes.data.nodes,
-              links: similarRes.data.links
+              nodes: similar.nodes,
+              links: similar.links
             });
-            setCentralNodeId(similarRes.data.centralNodeId);
+            setCentralNodeId(similar.centralNodeId);
             setEngineStage('graph');
           } catch (err) {
             console.error("Failed to load auto-similar graph:", err);
@@ -181,18 +178,18 @@ export default function Home() {
     if (centralNodeId !== movie.id) {
       setSearchLoading(true);
       try {
-        const res = await axios.get(`http://127.0.0.1:8000/engine/similar/${movie.id}`);
+        const data = await engineApi.similar(movie.id);
 
         setGraphData({
-          nodes: res.data.nodes,
-          links: res.data.links
+          nodes: data.nodes,
+          links: data.links
         });
-        setCentralNodeId(res.data.centralNodeId);
+        setCentralNodeId(data.centralNodeId);
         
         // Update the similar movies list in the left panel as well
-        if (res.data.nodes) {
+        if (data.nodes) {
           // Filter out the central node itself to show only similar movies
-          const neighbors = res.data.nodes.filter(n => n.id !== res.data.centralNodeId);
+          const neighbors = data.nodes.filter(n => n.id !== data.centralNodeId);
           setEngineResults(neighbors);
         }
       } catch (err) {
@@ -267,6 +264,7 @@ export default function Home() {
 
           {/* Movie Detail Panel (Right Side) */}
           <MovieDetailPanel
+            key={selectedEngineMovie?.id || 'no-engine-movie'}
             selectedMovie={selectedEngineMovie}
             onClose={() => setSelectedEngineMovie(null)}
             similarMovies={selectedEngineMovie ? getSimilarMovies(selectedEngineMovie, graphData.links, graphData.nodes) : []}
@@ -303,6 +301,7 @@ export default function Home() {
           }}
         />
         <MovieDetailPanel
+          key={selectedMovie?.id || 'no-browse-movie'}
           selectedMovie={selectedMovie}
           onClose={() => setSelectedMovie(null)}
           similarMovies={[]}
@@ -320,14 +319,14 @@ export default function Home() {
             setEngineStage('building');
             setError(null);
 
-            axios.get(`http://127.0.0.1:8000/engine/similar/${selectedMovie.id}`)
-              .then(similarRes => {
-                const nodes = similarRes.data.nodes || [];
+            engineApi.similar(selectedMovie.id)
+              .then(similar => {
+                const nodes = similar.nodes || [];
                 setGraphData({
                   nodes: nodes,
-                  links: similarRes.data.links
+                  links: similar.links
                 });
-                setCentralNodeId(similarRes.data.centralNodeId);
+                setCentralNodeId(similar.centralNodeId);
 
                 // Populate results sidebar with the nodes found for this movie
                 // Make sure the seed movie is first, then the neighbors

@@ -1,33 +1,50 @@
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAppStore } from '@/store/useAppStore';
-import { Bookmark, Star, ClipboardList, History, Calendar, MessageSquare, Repeat } from 'lucide-react';
+import { useDiary, useWatchlist } from '@/lib/api/hooks';
+import { userMessage } from '@/lib/api/client';
+import { Bookmark, ClipboardList, Calendar, MessageSquare, Repeat } from 'lucide-react';
 import StarRating from './StarRating';
 import { useState } from 'react';
 
 export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies = [], onSelectMovie, onLaunchEngine, showBackdrop = true }) {
-    const watchlist = useAppStore((state) => state.watchlist);
-    const toggleWatchlist = useAppStore((state) => state.toggleWatchlist);
+    const { items: watchlist, toggle: toggleWatchlist, isPending: watchlistPending } = useWatchlist();
+    const { add: addLog, isPending: diaryPending } = useDiary();
     const userRatings = useAppStore((state) => state.userRatings);
     const setUserRating = useAppStore((state) => state.setUserRating);
-    const addLog = useAppStore((state) => state.addLog);
 
     const isBookmarked = selectedMovie ? watchlist.some(m => m.id === selectedMovie.id) : false;
     const personalRating = selectedMovie ? userRatings[selectedMovie.id] || 0 : 0;
 
+    const [actionError, setActionError] = useState(null);
     const [isLogModalOpen, setIsLogModalOpen] = useState(false);
     const [logForm, setLogForm] = useState({
         date: new Date().toISOString().split('T')[0],
         review: '',
         rewatch: false
     });
+    const saveLog = async () => {
+        setActionError(null);
+        try {
+            await addLog({
+                ...selectedMovie,
+                ...logForm,
+                personalRating,
+                loggedAt: Date.now()
+            });
+            setIsLogModalOpen(false);
+            setLogForm({ date: new Date().toISOString().split('T')[0], review: '', rewatch: false });
+        } catch (err) {
+            setActionError(userMessage(err, 'Unable to save this diary entry.'));
+        }
+    };
 
-    return (
-        <AnimatePresence>
-            {selectedMovie && (
+
+    return selectedMovie ? (
                 <>
                     {/* Full Screen Backdrop for click-away */}
                     {showBackdrop && (
                         <motion.div
+                            data-testid="movie-detail-backdrop"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
@@ -43,7 +60,7 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
                         />
                     )}
                     <motion.div
-                        key="movie-detail-panel"
+                        data-testid="movie-detail-panel"
                         initial={{ x: '100%', opacity: 0 }}
                         animate={{ x: 0, opacity: 1 }}
                         exit={{ x: '100%', opacity: 0 }}
@@ -89,7 +106,8 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
                             {/* Action Row - Below Poster */}
                             <div style={{ display: 'flex', gap: '12px', marginTop: '20px' }}>
                                 <button 
-                                    onClick={(e) => { e.stopPropagation(); toggleWatchlist(selectedMovie); }} 
+                                    disabled={watchlistPending}
+                                    onClick={(e) => { e.stopPropagation(); setActionError(null); toggleWatchlist(selectedMovie).catch((err) => setActionError(userMessage(err, 'Unable to update your watchlist.'))); }}
                                     style={{ padding: '10px 20px', borderRadius: '12px', background: isBookmarked ? 'rgba(6, 182, 212, 0.9)' : 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: isBookmarked ? '#000' : '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600 }}
                                 >
                                     <Bookmark size={16} fill={isBookmarked ? "currentColor" : "none"} />
@@ -218,18 +236,11 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
                                     </div>
                                 </div>
 
+                                {actionError && <p role="alert" style={{ color: '#fca5a5' }}>{actionError}</p>}
                                 <div style={{ display: 'flex', gap: '12px', marginTop: '20px' }}>
                                     <button
-                                        onClick={() => {
-                                            addLog({
-                                                ...selectedMovie,
-                                                ...logForm,
-                                                personalRating,
-                                                loggedAt: Date.now()
-                                            });
-                                            setIsLogModalOpen(false);
-                                            setLogForm({ date: new Date().toISOString().split('T')[0], review: '', rewatch: false });
-                                        }}
+                                        onClick={saveLog}
+                                        disabled={diaryPending}
                                         style={{ flex: 1, padding: '16px', borderRadius: '12px', background: 'linear-gradient(135deg, #f97316, #f59e0b)', border: 'none', color: '#000', fontSize: '15px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 4px 20px rgba(249,115,22,0.3)' }}
                                     >
                                         Save Entry
@@ -246,7 +257,5 @@ export default function MovieDetailPanel({ selectedMovie, onClose, similarMovies
                     </AnimatePresence>
                 </motion.div>
                 </>
-            )}
-        </AnimatePresence>
-    );
+    ) : null;
 }
