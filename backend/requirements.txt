@@ -7,8 +7,6 @@ python-dotenv==1.0.1
 sentence-transformers==3.3.1
 pinecone-client==5.0.1
 tf-keras==2.20.1
-datasets>=2.16.0
-tqdm>=4.66.0
 
 # Caching and rate limiting
 redis==5.2.1

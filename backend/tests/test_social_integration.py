@@ -444,3 +444,29 @@ async def test_concurrent_accept_and_cancel_serialize(social_client):
     async with app.state.database.session() as session:
         request = await session.get(FriendRequest, request_id)
         assert request.status in {"accepted", "cancelled"}
+
+
+class RejectingSocialRateLimitCache:
+    async def increment_rate_limit(self, key, window):
+        return 10_000, window
+
+
+@pytest.mark.asyncio
+async def test_follow_and_friend_request_creation_are_rate_limited(social_client):
+    client, app = social_client
+    actor, token = await account(client, "limited_actor")
+    target, _ = await account(client, "limited_target")
+    app.state.cache_repository = RejectingSocialRateLimitCache()
+
+    follow = await client.post(
+        f"/api/users/{target['id']}/follow", headers=bearer(token)
+    )
+    friend = await client.post(
+        f"/api/users/{target['id']}/friend-requests", headers=bearer(token)
+    )
+
+    assert follow.status_code == friend.status_code == 429
+    assert follow.headers["retry-after"] == "60"
+    async with app.state.database.session() as session:
+        assert await session.scalar(select(func.count(Follow.follower_id))) == 0
+        assert await session.scalar(select(func.count(FriendRequest.id))) == 0

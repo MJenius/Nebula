@@ -195,7 +195,8 @@ async def test_login_uses_generic_invalid_credentials(
     response = await login(client, identifier=identifier, password=password)
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid authentication credentials"}
+    assert response.json()["error"]["code"] == "AUTH_INVALID_CREDENTIALS"
+    assert response.json()["error"]["message"] == "Invalid authentication credentials"
 
 
 @pytest.mark.asyncio
@@ -414,3 +415,41 @@ async def test_logout_all_revokes_every_user_session(auth_client):
         await client.post("/api/auth/refresh", headers=refresh_cookie(token_b))
     ).status_code == 401
     assert first.json()["access_token"] != second.json()["access_token"]
+
+
+class RejectingRateLimitCache:
+    async def increment_rate_limit(self, key, window):
+        return 10_000, window
+
+
+@pytest.mark.asyncio
+async def test_register_login_and_refresh_apply_abuse_limits(auth_client):
+    client, app = auth_client
+    app.state.cache_repository = RejectingRateLimitCache()
+    blocked_register = await register(client)
+    assert blocked_register.status_code == 429
+    assert blocked_register.json()["error"]["code"] == "RATE_LIMITED"
+    assert blocked_register.json()["error"]["message"] == "Rate limit exceeded"
+    assert blocked_register.headers["retry-after"] == "3600"
+
+    app.state.cache_repository = None
+    assert (await register(client)).status_code == 201
+
+    app.state.cache_repository = RejectingRateLimitCache()
+    blocked_known = await login(client)
+    blocked_unknown = await login(client, identifier="missing@example.com")
+    assert blocked_known.status_code == blocked_unknown.status_code == 429
+    assert (
+        blocked_known.json()["error"]["code"] == blocked_unknown.json()["error"]["code"]
+    )
+    assert (
+        blocked_known.json()["error"]["message"]
+        == blocked_unknown.json()["error"]["message"]
+    )
+
+    app.state.cache_repository = None
+    assert (await login(client)).status_code == 200
+    app.state.cache_repository = RejectingRateLimitCache()
+    blocked_refresh = await client.post("/api/auth/refresh")
+    assert blocked_refresh.status_code == 429
+    assert blocked_refresh.headers["retry-after"] == "60"

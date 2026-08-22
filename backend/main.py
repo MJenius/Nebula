@@ -1,9 +1,14 @@
 import asyncio
 import logging
+import re
+import time
+import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api import (
     auth_router,
@@ -18,6 +23,12 @@ from backend.api import (
 )
 from backend.config import Settings
 from backend.database import create_database
+from backend.errors import (
+    http_exception_handler,
+    unexpected_exception_handler,
+    validation_exception_handler,
+)
+from backend.observability import Metrics, log_event
 from backend.repositories.auth import AuthRepository
 from backend.repositories.cache import CacheRepository
 from backend.repositories.pinecone import PineconeRepository
@@ -29,6 +40,7 @@ from backend.services.search import SearchService
 
 
 logger = logging.getLogger(__name__)
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 def _load_embedding(settings: Settings) -> EmbeddingService:
@@ -42,16 +54,16 @@ def _load_movies(settings: Settings) -> PineconeRepository:
     from pinecone import Pinecone
 
     client = Pinecone(api_key=settings.pinecone_api_key)
-    return PineconeRepository(client.Index(settings.pinecone_index_name))
+    return PineconeRepository(
+        client.Index(settings.pinecone_index_name),
+        namespace=settings.catalog_version,
+    )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):  # noqa: C901
     settings: Settings = app.state.settings
-    if settings.database_url and not settings.jwt_secret:
-        raise RuntimeError(
-            "JWT_SECRET is required when the PostgreSQL authentication backend is enabled"
-        )
+    settings.validate_runtime()
     if settings.database_url and settings.refresh_cookie_samesite not in {
         "lax",
         "strict",
@@ -107,6 +119,7 @@ async def lifespan(app: FastAPI):  # noqa: C901
             search_cache_ttl=settings.search_cache_ttl,
             similar_cache_ttl=settings.similar_cache_ttl,
             catalog_cache_ttl=settings.catalog_cache_ttl,
+            metrics=app.state.metrics,
         )
         if embedding and movies
         else None
@@ -142,6 +155,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.embedding_service = None
     app.state.pinecone_repository = None
     app.state.search_service = None
+    app.state.metrics = Metrics()
+
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(Exception, unexpected_exception_handler)
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        incoming = request.headers.get("X-Request-ID", "")
+        request_id = (
+            incoming if REQUEST_ID_PATTERN.fullmatch(incoming) else str(uuid.uuid4())
+        )
+        request.state.request_id = request_id
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+        except Exception:
+            status_code = 500
+            raise
+        finally:
+            duration = time.perf_counter() - started
+            route = request.scope.get("route")
+            path = getattr(route, "path", "unmatched")
+            app.state.metrics.observe_http(request.method, path, status_code, duration)
+            log_event(
+                "info" if status_code < 500 else "error",
+                "http_request",
+                request_id=request_id,
+                method=request.method,
+                path=path,
+                status_code=status_code,
+                duration_ms=round(duration * 1000, 2),
+            )
+        response.headers["X-Request-ID"] = request_id
+        return response
 
     app.add_middleware(
         CORSMiddleware,

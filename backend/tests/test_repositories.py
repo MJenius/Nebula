@@ -12,6 +12,7 @@ def cache_key(payload, version="v1"):
 
 
 def test_cache_key_is_canonical_and_accounts_for_request_inputs():
+    assert CacheRepository.normalize_query("  SAD   Robots ") == "sad robots"
     left = cache_key(
         {
             "query": CacheRepository.normalize_query("  Sad Robots "),
@@ -82,6 +83,18 @@ async def test_cache_read_failure_and_malformed_data_are_safe_misses():
 
 
 @pytest.mark.asyncio
+async def test_cache_non_object_data_is_a_safe_miss():
+    class WrongShapeRedis:
+        async def get(self, key):
+            return "[]"
+
+    repository = object.__new__(CacheRepository)
+    repository._redis = WrongShapeRedis()
+
+    assert await repository.get_json("key") is None
+
+
+@pytest.mark.asyncio
 async def test_cache_write_failure_does_not_escape_repository():
     class FailingRedis:
         async def set(self, *args, **kwargs):
@@ -110,6 +123,18 @@ async def test_rate_limit_increment_uses_atomic_script_and_returns_ttl():
 
 
 @pytest.mark.asyncio
+async def test_rate_limit_redis_failure_fails_open():
+    class FailingRedis:
+        async def eval(self, *args):
+            raise ConnectionError("offline")
+
+    repository = object.__new__(CacheRepository)
+    repository._redis = FailingRedis()
+
+    assert await repository.increment_rate_limit("limit-key", 60) is None
+
+
+@pytest.mark.asyncio
 async def test_pinecone_repository_owns_query_mapping():
     class FakeIndex:
         def __init__(self):
@@ -120,7 +145,7 @@ async def test_pinecone_repository_owns_query_mapping():
             return SimpleNamespace(matches=["match"])
 
     index = FakeIndex()
-    repository = PineconeRepository(index)
+    repository = PineconeRepository(index, namespace="catalog-v2")
 
     matches = await repository.query(
         vector=[1.0, 0.0],
@@ -135,7 +160,24 @@ async def test_pinecone_repository_owns_query_mapping():
         "include_values": False,
         "vector": [1.0, 0.0],
         "filter": {"year": {"$gte": 2000}},
+        "namespace": "catalog-v2",
     }
+
+
+@pytest.mark.asyncio
+async def test_pinecone_readiness_requires_active_namespace_vectors():
+    class FakeIndex:
+        def __init__(self):
+            self.count = 0
+
+        def describe_index_stats(self):
+            return {"namespaces": {"catalog-v2": {"vector_count": self.count}}}
+
+    index = FakeIndex()
+    repository = PineconeRepository(index, namespace="catalog-v2")
+    assert await repository.ping() is False
+    index.count = 10
+    assert await repository.ping() is True
 
 
 @pytest.mark.asyncio

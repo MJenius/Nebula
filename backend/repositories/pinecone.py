@@ -5,8 +5,9 @@ from typing import Any, Sequence
 class PineconeRepository:
     """Async boundary around Pinecone's synchronous index client."""
 
-    def __init__(self, index: Any):
+    def __init__(self, index: Any, namespace: str | None = None):
         self._index = index
+        self._namespace = namespace
 
     async def query(
         self,
@@ -27,11 +28,24 @@ class PineconeRepository:
             kwargs["vector"] = vector
         if movie_id is not None:
             kwargs["id"] = movie_id
+        if self._namespace:
+            kwargs["namespace"] = self._namespace
         if metadata_filter:
             kwargs["filter"] = metadata_filter
 
         response = await asyncio.to_thread(self._index.query, **kwargs)
         return list(response.matches)
+
+    async def ping(self) -> bool:
+        stats = await asyncio.to_thread(self._index.describe_index_stats)
+        if not self._namespace:
+            return True
+        namespaces = getattr(stats, "namespaces", None) or stats.get("namespaces", {})
+        namespace = namespaces.get(self._namespace, {})
+        count = getattr(namespace, "vector_count", None) or namespace.get(
+            "vector_count", 0
+        )
+        return int(count) > 0
 
     async def find_by_id(self, movie_id: str) -> Any | None:
         matches = await self.query(

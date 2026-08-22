@@ -2,6 +2,7 @@ import asyncio
 import logging
 from typing import Any
 
+from backend.observability import Metrics, Timer
 from backend.repositories.cache import CacheRepository
 from backend.repositories.pinecone import PineconeRepository
 from backend.services.embedding import EmbeddingService
@@ -68,6 +69,7 @@ class SearchService:
         search_cache_ttl: int = 900,
         similar_cache_ttl: int = 3600,
         catalog_cache_ttl: int = 21600,
+        metrics: Metrics | None = None,
     ):
         self._embedding = embedding
         self._movies = movies
@@ -85,6 +87,7 @@ class SearchService:
         self._search_cache_ttl = search_cache_ttl
         self._similar_cache_ttl = similar_cache_ttl
         self._catalog_cache_ttl = catalog_cache_ttl
+        self._metrics = metrics
 
     def _cache_key(self, namespace: str, payload: dict) -> str:
         return CacheRepository.cache_key(
@@ -93,14 +96,36 @@ class SearchService:
             {**self._cache_context, **payload},
         )
 
+    async def _measure(self, operation: str, awaitable):
+        with Timer(self._metrics, operation):
+            return await awaitable
+
+    async def _embed(self, text: str) -> list[float]:
+        return await self._measure("embedding", self._embedding.encode(text))
+
+    async def _query(self, **kwargs):
+        return await self._measure("pinecone", self._movies.query(**kwargs))
+
+    async def _find_by_id(self, movie_id: str):
+        return await self._measure("pinecone", self._movies.find_by_id(movie_id))
+
+    async def _graph_call(self, function, *args):
+        return await self._measure("graph", asyncio.to_thread(function, *args))
+
     async def _cached(self, namespace: str, payload: dict) -> tuple[str, dict | None]:
         key = self._cache_key(namespace, payload)
-        cached = await self._cache.get_json(key) if self._cache else None
+        cached = (
+            await self._measure("cache_read", self._cache.get_json(key))
+            if self._cache
+            else None
+        )
+        if self._metrics:
+            self._metrics.cache_event("hit" if cached is not None else "miss")
         return key, cached
 
     async def _store(self, key: str, result: dict, ttl: int) -> None:
         if self._cache:
-            await self._cache.set_json(key, result, ttl)
+            await self._measure("cache_write", self._cache.set_json(key, result, ttl))
 
     async def browse(
         self,
@@ -131,11 +156,9 @@ class SearchService:
             return cached
 
         vector = (
-            await self._embedding.encode(query)
-            if query
-            else [0.1] * self._embedding_dimension
+            await self._embed(query) if query else [0.1] * self._embedding_dimension
         )
-        matches = await self._movies.query(
+        matches = await self._query(
             vector=vector,
             top_k=200,
             include_metadata=True,
@@ -177,8 +200,8 @@ class SearchService:
         if cached is not None:
             return {**cached, "cached": True}
 
-        vector = await self._embedding.encode(query)
-        matches = await self._movies.query(
+        vector = await self._embed(query)
+        matches = await self._query(
             vector=vector,
             top_k=top_k,
             include_metadata=True,
@@ -190,7 +213,7 @@ class SearchService:
         ]
         ids = [match.id for match in matches]
         vectors = [match.values for match in matches]
-        links = await asyncio.to_thread(self._graph.search_links, ids, vectors)
+        links = await self._graph_call(self._graph.search_links, ids, vectors)
         result = {
             "nodes": nodes,
             "links": links,
@@ -212,7 +235,7 @@ class SearchService:
         if cached is not None:
             return cached
 
-        matches = await self._movies.query(
+        matches = await self._query(
             vector=[0.1] * self._embedding_dimension,
             top_k=500,
             include_metadata=True,
@@ -226,7 +249,7 @@ class SearchService:
         nodes = [self._catalog_movie(match) for match in matches]
         ids = [match.id for match in matches]
         vectors = [match.values for match in matches]
-        links = await asyncio.to_thread(self._graph.catalog_links, ids, vectors)
+        links = await self._graph_call(self._graph.catalog_links, ids, vectors)
         result = {
             "movies": nodes,
             "nodes": nodes,
@@ -245,8 +268,8 @@ class SearchService:
         if cached is not None:
             return cached
 
-        vector = await self._embedding.encode(query)
-        matches = await self._movies.query(
+        vector = await self._embed(query)
+        matches = await self._query(
             vector=vector,
             top_k=25,
             include_metadata=True,
@@ -273,11 +296,11 @@ class SearchService:
         if cached is not None:
             return cached
 
-        seed = await self._movies.find_by_id(movie_id)
+        seed = await self._find_by_id(movie_id)
         if seed is None:
             raise MovieNotFoundError(movie_id)
 
-        matches = await self._movies.query(
+        matches = await self._query(
             vector=seed.values,
             top_k=31,
             include_metadata=True,
@@ -286,7 +309,7 @@ class SearchService:
         nodes = [self._neighbor_movie(match, central_id=seed.id) for match in matches]
         ids = [match.id for match in matches]
         vectors = [match.values for match in matches]
-        links = await asyncio.to_thread(
+        links = await self._graph_call(
             self._graph.neighbor_links,
             ids,
             vectors,

@@ -1,11 +1,17 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db_session
-from backend.dependencies import get_current_user
+from backend.dependencies import (
+    client_ip,
+    enforce_rate_limit,
+    get_cache_repository,
+    get_current_user,
+)
+from backend.repositories.cache import CacheRepository
 from backend.repositories.social import SocialRepository
 from backend.schemas.auth import AuthenticatedUser, MessageResponse
 from backend.schemas.social import (
@@ -29,6 +35,7 @@ social_router = APIRouter(prefix="/api", tags=["social"])
 notifications_router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 Session = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
+Cache = Annotated[CacheRepository | None, Depends(get_cache_repository)]
 service = SocialService(SocialRepository())
 
 
@@ -47,8 +54,22 @@ def social_error(error: Exception) -> HTTPException:
 
 @social_router.post("/users/{user_id}/follow", response_model=FollowState)
 async def follow_user(
-    user_id: uuid.UUID, current_user: CurrentUser, session: Session
+    user_id: uuid.UUID,
+    current_user: CurrentUser,
+    session: Session,
+    request: Request,
+    cache: Cache,
 ) -> FollowState:
+    settings = request.app.state.settings
+    await enforce_rate_limit(
+        request,
+        cache,
+        scope="social-mutation",
+        identity=f"{current_user.id}:{client_ip(request)}",
+        limit=settings.social_mutation_rate_limit,
+        window=settings.social_mutation_rate_limit_window,
+    )
+
     try:
         return await service.follow(
             session, current_user.id, current_user.username, user_id
@@ -81,15 +102,29 @@ async def relationship(
     "/users/{user_id}/friend-requests", response_model=FriendRequestItem
 )
 async def send_friend_request(
-    user_id: uuid.UUID, current_user: CurrentUser, session: Session
+    user_id: uuid.UUID,
+    current_user: CurrentUser,
+    session: Session,
+    request: Request,
+    cache: Cache,
 ) -> FriendRequestItem:
+    settings = request.app.state.settings
+    await enforce_rate_limit(
+        request,
+        cache,
+        scope="social-mutation",
+        identity=f"{current_user.id}:{client_ip(request)}",
+        limit=settings.social_mutation_rate_limit,
+        window=settings.social_mutation_rate_limit_window,
+    )
+
     try:
-        request = await service.send_friend_request(
+        friend_request = await service.send_friend_request(
             session, current_user.id, current_user.username, user_id
         )
     except (SocialNotFound, InvalidSocialAction, FriendRequestConflict) as error:
         raise social_error(error) from None
-    return FriendRequestItem.model_validate(request)
+    return FriendRequestItem.model_validate(friend_request)
 
 
 async def transition(

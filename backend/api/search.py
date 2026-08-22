@@ -1,23 +1,26 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from backend.dependencies import get_search_service, rate_limiter
+from backend.dependencies import get_search_service, semantic_rate_limiter
 from backend.schemas.search import SearchRequest
 from backend.services.search import SearchService
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
 def _server_error(exc: Exception) -> HTTPException:
-    return HTTPException(status_code=500, detail=str(exc))
+    logger.exception("Semantic operation failed error_type=%s", type(exc).__name__)
+    return HTTPException(status_code=503, detail="Semantic search is unavailable")
 
 
 @router.get("/api/search")
 async def api_search(
     service: Annotated[SearchService, Depends(get_search_service)],
-    _: Annotated[None, Depends(rate_limiter)],
+    _: Annotated[None, Depends(semantic_rate_limiter)],
     q: str = Query("", description="Search query text"),
     genre: str | None = Query(None, description="Filter by genre name"),
     decade: str | None = Query(
@@ -47,7 +50,7 @@ async def api_search(
 async def search_movies(
     request: SearchRequest,
     service: Annotated[SearchService, Depends(get_search_service)],
-    _: Annotated[None, Depends(rate_limiter)],
+    _: Annotated[None, Depends(semantic_rate_limiter)],
 ) -> dict:
     try:
         return await service.legacy_graph_search(request.query, request.top_k)

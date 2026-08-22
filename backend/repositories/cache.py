@@ -35,7 +35,7 @@ class CacheRepository:
 
     @staticmethod
     def normalize_query(query: str) -> str:
-        return query.strip()
+        return " ".join(query.split()).casefold()
 
     @staticmethod
     def cache_key(namespace: str, version: str, payload: dict[str, Any]) -> str:
@@ -44,15 +44,19 @@ class CacheRepository:
         return f"nebula:{namespace}:{version}:{digest}"
 
     @staticmethod
-    def rate_limit_key(identity: str) -> str:
+    def rate_limit_key(scope: str, identity: str) -> str:
         digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-        return f"nebula:rate-limit:v1:{digest}"
+        return f"nebula:rate-limit:v1:{scope}:{digest}"
 
     async def get_json(self, key: str) -> dict | None:
         try:
             raw = await self._redis.get(key)
         except Exception as exc:
-            logger.warning("Cache read failed for %s; treating as miss: %s", key, exc)
+            logger.warning(
+                "Cache read failed for %s; treating as miss error_type=%s",
+                key,
+                type(exc).__name__,
+            )
             return None
 
         if raw is None:
@@ -63,7 +67,9 @@ class CacheRepository:
             data = orjson.loads(raw)
         except Exception as exc:
             logger.warning(
-                "Malformed cache entry for %s; treating as miss: %s", key, exc
+                "Malformed cache entry for %s; treating as miss error_type=%s",
+                key,
+                type(exc).__name__,
             )
             return None
 
@@ -77,8 +83,13 @@ class CacheRepository:
     async def set_json(self, key: str, data: dict, ttl: int) -> None:
         try:
             await self._redis.set(key, orjson.dumps(data), ex=ttl)
+            logger.info("Cache write: %s ttl=%s", key, ttl)
         except Exception as exc:
-            logger.warning("Cache write failed for %s; skipping write: %s", key, exc)
+            logger.warning(
+                "Cache write failed for %s; skipping write error_type=%s",
+                key,
+                type(exc).__name__,
+            )
 
     async def increment_rate_limit(
         self, key: str, window: int
@@ -87,8 +98,14 @@ class CacheRepository:
             count, ttl = await self._redis.eval(RATE_LIMIT_SCRIPT, 1, key, window)
             return int(count), max(int(ttl), 1)
         except Exception as exc:
-            logger.warning("Redis rate-limit failure; failing open: %s", exc)
+            logger.warning(
+                "Redis rate-limit failure; failing open error_type=%s",
+                type(exc).__name__,
+            )
             return None
+
+    async def ping(self) -> bool:
+        return bool(await self._redis.ping())
 
     async def close(self) -> None:
         await self._pool.disconnect()

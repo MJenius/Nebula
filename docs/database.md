@@ -28,8 +28,6 @@ User-owned sessions, watchlists, diary entries, follows, friend requests, and
 notifications cascade when a user is deleted. A deleted notification actor is
 set to null so the owner's historical notification can remain.
 
-## Sessions and transactions
-
 ## Index choices
 
 - Unique lower-case user indexes support login/profile lookup and enforce
@@ -44,6 +42,9 @@ set to null so the owner's historical notification can remain.
   pair index for pending requests. Status alone is not indexed because it has low
   selectivity.
 - Notification indexes support chronological and unread inbox queries.
+
+## Sessions and transactions
+
 FastAPI lifespan creates at most one async SQLAlchemy engine and connection pool
 when `DATABASE_URL` is configured, then disposes it during shutdown. Request
 dependencies yield one `AsyncSession` and always close it. They roll back an
@@ -91,3 +92,7 @@ pytest -q -m db backend/tests
 
 Unit and semantic tests do not require PostgreSQL. The database suite migrates
 the test database from base to head and returns it to base when finished.
+
+## Migration deployment policy
+
+Production applies `alembic upgrade head` as an explicit deployment job before application workers start. The Compose migrate profile provides this one-shot command. Workers never run migrations implicitly. See [operations.md](operations.md).

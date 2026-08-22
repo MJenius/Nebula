@@ -38,3 +38,9 @@ def test_database_pool_settings_load_from_environment(monkeypatch):
     assert settings.database_max_overflow == 3
     assert settings.database_pool_timeout == 12
     assert settings.database_pool_recycle == 600
+
+
+def test_default_pinecone_namespace_loads_from_environment(monkeypatch):
+    monkeypatch.setenv("CATALOG_VERSION", "default")
+
+    assert Settings.from_env().catalog_version == ""

@@ -133,10 +133,13 @@ credentialed requests for refresh-cookie operations.
 Database-specific tests use only `NEBULA_TEST_DATABASE_URL`, require a database name
 ending in `_test`, and reject a URL equal to `DATABASE_URL`.
 
-## Deferred security policy
+## Remaining security work
 
-- Dedicated Redis limits for registration, login, and refresh
 - Password reset and email verification
 - CSRF tokens if cross-site cookies are enabled
 - Signing-key rotation and multi-service asymmetric verification
 - Immediate access-token revocation for exceptional account-security events
+
+## Stable public errors
+
+Authentication failures use the shared safe error envelope and correlation ID. Known and unknown login identifiers retain the same code and message; request IDs intentionally differ per request. Tokens, passwords, and token hashes are never logged.

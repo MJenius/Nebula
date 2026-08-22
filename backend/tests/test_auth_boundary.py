@@ -2,7 +2,7 @@ from httpx import ASGITransport, AsyncClient
 import pytest
 
 from backend.config import Settings
-from backend.dependencies import get_search_service, rate_limiter
+from backend.dependencies import get_search_service, semantic_rate_limiter
 from backend.main import create_app
 
 
@@ -32,7 +32,7 @@ class PublicSearchService:
 def public_app():
     app = create_app(Settings(testing=True))
     app.dependency_overrides[get_search_service] = PublicSearchService
-    app.dependency_overrides[rate_limiter] = lambda: None
+    app.dependency_overrides[semantic_rate_limiter] = lambda: None
     return app
 
 

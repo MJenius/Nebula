@@ -37,6 +37,58 @@ def get_auth_service(request: Request) -> AuthService:
     return service
 
 
+def client_ip(request: Request) -> str:
+    """Use the socket peer only; proxy headers are untrusted by default."""
+    return request.client.host if request.client else "unknown"
+
+
+async def enforce_rate_limit(
+    request: Request,
+    cache: CacheRepository | None,
+    *,
+    scope: str,
+    identity: str,
+    limit: int,
+    window: int,
+) -> None:
+    if cache is None:
+        return
+
+    key = CacheRepository.rate_limit_key(scope, identity)
+    state = await cache.increment_rate_limit(key, window)
+    if state is None:
+        logger.warning("Rate limiter unavailable; failing open scope=%s", scope)
+        return
+
+    count, retry_after = state
+    if count > limit:
+        metrics = getattr(request.app.state, "metrics", None)
+        if metrics:
+            metrics.rate_limit_rejected()
+        logger.warning("Rate limit rejected scope=%s", scope)
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+async def semantic_rate_limiter(
+    request: Request,
+    cache: Annotated[CacheRepository | None, Depends(get_cache_repository)],
+) -> None:
+    settings = request.app.state.settings
+    scope = "semantic-browse" if request.url.path == "/api/search" else "semantic-engine"
+    await enforce_rate_limit(
+        request,
+        cache,
+        scope=scope,
+        identity=client_ip(request),
+        limit=settings.semantic_rate_limit,
+        window=settings.semantic_rate_limit_window,
+    )
+
+
 async def get_current_user(
     credentials: Annotated[
         HTTPAuthorizationCredentials | None,
@@ -60,27 +112,3 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         ) from None
     return AuthenticatedUser.model_validate(user)
-
-
-async def rate_limiter(
-    request: Request,
-    cache: Annotated[CacheRepository | None, Depends(get_cache_repository)],
-) -> None:
-    if cache is None:
-        return
-
-    settings = request.app.state.settings
-    client_ip = request.client.host if request.client else "unknown"
-    key = CacheRepository.rate_limit_key(client_ip)
-    state = await cache.increment_rate_limit(key, settings.rate_limit_window)
-    if state is None:
-        return
-
-    count, retry_after = state
-    if count > settings.rate_limit_requests:
-        logger.warning("Rate limit rejected client=%s", client_ip)
-        raise HTTPException(
-            status_code=429,
-            detail="Rate limit exceeded",
-            headers={"Retry-After": str(retry_after)},
-        )
