@@ -197,6 +197,13 @@ GitHub Actions runs backend linting/tests, frontend linting/tests, and Docker im
 
 ---
 
+
+### Incremental TypeScript and live authentication coverage
+
+The central HTTP client, endpoint wrappers and backend-aligned API contracts use strict TypeScript.
+Run `npm run typecheck` inside `frontend/`; the existing React components and stores remain JavaScript pending migration. The API CI gate is deliberately scoped to this migrated boundary. Non-authentication response shapes are compile-time contracts, while access-token responses are checked at runtime.
+
+The deterministic Playwright suite is complemented by an opt-in live browser authentication test in `frontend/e2e/live-auth.spec.js`. It registers and signs in a real test account, writes a watchlist fixture to PostgreSQL, restores the browser session after reload, and invalidates refresh on logout. CI uses a disposable PostgreSQL database, real FastAPI, and `TESTING=true` (skips embedding, Pinecone, and Redis providers). This verifies local auth/persistence, not external semantic discovery or production deployment.
 ## Project Structure
 
 ```text

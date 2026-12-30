@@ -1,5 +1,7 @@
 import {
   __resetClientForTests,
+  ApiError,
+  userMessage,
   apiRequest,
   getAccessToken,
   refreshAccessToken,
@@ -123,4 +125,46 @@ test('reads the stable backend error envelope', async () => {
     status: 403,
     detail: 'You do not have permission',
   });
+});
+test('malformed refresh response is rejected before retrying an authenticated request', async () => {
+  const lost = jest.fn();
+  setAccessToken('expired');
+  setSessionLostHandler(lost);
+  fetch.mockImplementation(async (url) =>
+    url.endsWith('/api/auth/refresh')
+      ? response(200, { access_token: 123 })
+      : response(401, { detail: 'expired' })
+  );
+  await expect(apiRequest('/api/watchlist', { auth: true })).rejects.toMatchObject({ status: 502 });
+  expect(getAccessToken()).toBeNull();
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test('malformed login token cannot be installed in memory', async () => {
+  fetch.mockResolvedValue(response(200, { user: { id: '1' } }));
+  await expect(authApi.login({ identifier: 'user@example.com', password: 'secret' })).rejects.toMatchObject({ status: 502 });
+  expect(getAccessToken()).toBeNull();
+});
+
+test('false JSON body is serialized instead of silently removed', async () => {
+  fetch.mockResolvedValue(response(200, { ok: true }));
+  await apiRequest('/example', { method: 'POST', body: false });
+  expect(fetch.mock.calls[0][1].body).toBe('false');
+  expect(fetch.mock.calls[0][1].headers.get('content-type')).toBe('application/json');
+});
+
+test('typed client preserves human-readable HTTP errors and safe server fallbacks', () => {
+  expect(userMessage(new ApiError(401, 'Invalid authentication credentials'))).toBe('Invalid email/username or password.');
+  expect(userMessage(new ApiError(403, 'forbidden'))).toBe('You do not have permission to do that.');
+  expect(userMessage(new ApiError(404, 'missing'))).toBe('The requested item was not found.');
+  expect(userMessage(new ApiError(429, 'limited'))).toBe('Too many requests. Please wait and try again.');
+  expect(userMessage(new ApiError(503, 'sensitive internals'), 'Try again')).toBe('Try again');
+  expect(userMessage(new ApiError(422, 'invalid movie'))).toBe('invalid movie');
+  expect(userMessage(new Error('network'), 'Connection failed')).toBe('Connection failed');
+});
+
+test('no-content response is returned as null without reading the body', async () => {
+  fetch.mockResolvedValue(response(204));
+  expect(await apiRequest('/api/watchlist/1', { method: 'DELETE' })).toBeNull();
 });

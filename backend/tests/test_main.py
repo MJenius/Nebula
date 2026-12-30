@@ -21,7 +21,7 @@ async def test_home_endpoint():
 
 def test_api_paths_keep_semantic_compatibility_and_add_user_data_routes():
     app = create_app(Settings(testing=True))
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
 
     assert {
         "/",

@@ -10,15 +10,19 @@ const customJestConfig = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   testEnvironment: 'jest-environment-jsdom',
   moduleNameMapper: {
+    '^\\.\\./components/(AuthBootstrap|AuthModal|ErrorBoundary|ProfileSearch|QueryProvider|StarRating)\\.js$': '<rootDir>/components/$1.tsx',
+    '^\\.\\./store/useAppStore\\.js$': '<rootDir>/store/useAppStore.ts',
+    '^\\.\\./lib/api/hooks\\.js$': '<rootDir>/lib/api/hooks.ts',
     '^@/(.*)$': '<rootDir>/$1',
     '^react-force-graph-2d$': '<rootDir>/__mocks__/react-force-graph-2d.js',
   },
   modulePathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/node_modules/', '<rootDir>/e2e/'],
   testPathIgnorePatterns: ['<rootDir>/e2e/'],
   collectCoverageFrom: [
-    'components/**/*.js',
-    'lib/**/*.js',
-    'store/**/*.js',
+    'components/**/*.{js,tsx}',
+    'lib/**/*.{js,ts}',
+    '!lib/**/*.typecheck.ts',
+    'store/**/*.{js,ts}',
     '!**/__mocks__/**',
   ],
   coverageThreshold: {
